@@ -108,6 +108,61 @@ final class WhoopBluetoothPolicyTests: XCTestCase {
         XCTAssertEqual(WhoopCommand.realtimeHeartRate(enabled: true).payload, [0x01])
     }
 
+    func testAlarmCommandsMatchStrapProtocol() {
+        XCTAssertEqual(WhoopCommand.setAlarm(unix: 0x6720_1A2B).opcode, 66)
+        XCTAssertEqual(
+            WhoopCommand.setAlarm(unix: 0x6720_1A2B).payload,
+            [0x04, 0x01, 0x2B, 0x1A, 0x20, 0x67, 0, 0, 47, 152, 0, 0, 0, 0, 0, 0, 0, 0, 7, 30]
+        )
+        XCTAssertEqual(WhoopCommand.disableAlarm.opcode, 69)
+        XCTAssertEqual(WhoopCommand.disableAlarm.payload, [0x02, 0xFF])
+    }
+
+    func testAlarmArmsNextOccurrenceAndStaysSilentWhileOff() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/Toronto"))
+        let now = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 10, day: 13, hour: 8)))
+        let alarm = WhoopAlarm(isEnabled: true, hour: 7, minute: 30)
+        let tomorrow = try XCTUnwrap(
+            calendar.date(from: DateComponents(year: 2026, month: 10, day: 14, hour: 7, minute: 30)))
+
+        XCTAssertEqual(alarm.nextFire(after: now, calendar: calendar), tomorrow)
+        XCTAssertEqual(
+            alarm.command(after: now, calendar: calendar),
+            .setAlarm(unix: UInt32(tomorrow.timeIntervalSince1970))
+        )
+        XCTAssertFalse(WhoopAlarm.default.isEnabled)
+        XCTAssertNil(WhoopAlarm.default.command(after: now, calendar: calendar))
+    }
+
+    func testStrapAlarmLaunchArgument() {
+        XCTAssertEqual(
+            WhoopAlarm.fromLaunchArguments(["Whoop", "--strap-alarm", "06:45"]),
+            WhoopAlarm(isEnabled: true, hour: 6, minute: 45))
+        XCTAssertEqual(WhoopAlarm.fromLaunchArguments(["Whoop", "--strap-alarm", "off"]), .default)
+        XCTAssertNil(WhoopAlarm.fromLaunchArguments(["Whoop", "--strap-alarm", "25:00"]))
+        XCTAssertNil(WhoopAlarm.fromLaunchArguments(["Whoop", "--strap-alarm"]))
+        XCTAssertNil(WhoopAlarm.fromLaunchArguments(["Whoop"]))
+    }
+
+    @MainActor
+    func testFirmwareRevisionIsTrimmedAndEmptyIsIgnored() {
+        XCTAssertEqual(WhoopDeviceInfo.firmwareVersion(from: Data("41.17.2.0\0\n".utf8)), "41.17.2.0")
+        XCTAssertNil(WhoopDeviceInfo.firmwareVersion(from: Data(" \0".utf8)))
+    }
+
+    func testTelemetryCacheRestoresOnlyAValidHeartRate() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "telemetry-cache-\(UUID().uuidString)"))
+        XCTAssertNil(WhoopTelemetryCache.heartRateDate(defaults))
+        let date = Date(timeIntervalSince1970: 1_000)
+        WhoopTelemetryCache.storeHeartRate(62, at: date, defaults: defaults)
+        XCTAssertEqual(WhoopTelemetryCache.heartRateDate(defaults), date)
+        WhoopTelemetryCache.storeHeartRate(0, at: date, defaults: defaults)
+        XCTAssertNil(WhoopTelemetryCache.heartRateDate(defaults))
+        WhoopTelemetryCache.storeBatteryLevel(71, defaults: defaults)
+        XCTAssertEqual(WhoopTelemetryCache.batteryLevel(defaults), 71)
+    }
+
     func testCommandFramePadsPayloadAndPreservesSequenceAndCommand() {
         let frame = WhoopBluetoothPolicy.commandFrame(
             command: 0x17,

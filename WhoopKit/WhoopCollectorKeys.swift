@@ -6,4 +6,5 @@ enum WhoopCollectorKeys {
     static let cachedBatteryLevelKey = "WhoopCollector.cachedBatteryLevel"
     static let cachedBatteryLevelDateKey = "WhoopCollector.cachedBatteryLevelDate"
     static let cachedSleepingKey = "WhoopCollector.cachedIsSleeping"
+    static let firmwareVersionKey = "WhoopCollector.firmwareVersion"
 }

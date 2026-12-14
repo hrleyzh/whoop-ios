@@ -150,12 +150,13 @@ extension WhoopSleepStateTests {
     func testShortSleepFallsBackAfterTheReopenWindow() async throws {
         let fixture = provisionalFixture()
         let session = try await beginOffload(store: fixture.store, peripheral: fixture.peripheral)
-        try await appendMinutes(fixture, session: session, from: try local(1), through: try local(2), state: 2)
-        try await appendMinutes(fixture, session: session, from: try local(2, 1), through: try local(2, 5), state: 0)
+        // Daytime, so the longer middle-of-night window does not apply.
+        try await appendMinutes(fixture, session: session, from: try local(9), through: try local(10), state: 2)
+        try await appendMinutes(fixture, session: session, from: try local(10, 1), through: try local(10, 5), state: 0)
 
-        let inside = await snapshot(fixture, now: try local(3, 30))
+        let inside = await snapshot(fixture, now: try local(11, 30))
         XCTAssertNotNil(inside.provisional, "Sleep could still resume within ninety minutes")
-        let outside = await snapshot(fixture, now: try local(3, 31))
+        let outside = await snapshot(fixture, now: try local(11, 31))
         XCTAssertNil(outside.provisional)
         XCTAssertTrue(outside.evaluatedProvisional)
     }
