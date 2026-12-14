@@ -52,6 +52,7 @@ struct WhoopApp: App {
 
     init() {
         WhoopReplicaRecovery.applyPending()
+        WhoopAlarmStore.applyLaunchArguments()
         let replicaCoordinator = WhoopReplicaCoordinator()
         self.replicaCoordinator = replicaCoordinator
         _whoopCollector = State(

@@ -2,6 +2,6 @@
   "schemaVersion": 1,
   "maximumLines": 600,
   "legacyMaximumLines": {
-    "WhoopKit/WhoopCollector.swift": 931
+    "WhoopKit/WhoopCollector.swift": 926
   }
 }

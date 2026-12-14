@@ -129,17 +129,8 @@ final class WhoopCollector: NSObject {
         let defaults = UserDefaults.standard
         // Keep a cold start during sleep dashed instead of flashing cached values.
         isSleeping = defaults.bool(forKey: WhoopCollectorKeys.cachedSleepingKey)
-        batteryState = WhoopBatteryState(
-            cachedLevel: WhoopBluetoothPolicy.cachedBatteryLevel(
-                defaults.object(forKey: WhoopCollectorKeys.cachedBatteryLevelKey)
-            )
-        )
-        if defaults.object(forKey: WhoopCollectorKeys.cachedHeartRateKey) != nil {
-            let bpm = defaults.integer(forKey: WhoopCollectorKeys.cachedHeartRateKey)
-            if bpm > 0 {
-                lastHeartRateReceivedAt = defaults.object(forKey: WhoopCollectorKeys.cachedHeartRateDateKey) as? Date
-            }
-        }
+        batteryState = WhoopBatteryState(cachedLevel: WhoopTelemetryCache.batteryLevel(defaults))
+        lastHeartRateReceivedAt = WhoopTelemetryCache.heartRateDate(defaults)
 
         store.loadLatestHeartRateSample { [weak self] sample in
             guard let sample else { return }
@@ -201,17 +192,14 @@ final class WhoopCollector: NSObject {
         guard lastTelemetryCacheWriteAt.map({ receivedAt.timeIntervalSince($0) >= 30 }) ?? true else {
             return
         }
-        let defaults = UserDefaults.standard
-        defaults.set(bpm, forKey: WhoopCollectorKeys.cachedHeartRateKey)
-        defaults.set(receivedAt, forKey: WhoopCollectorKeys.cachedHeartRateDateKey)
+        WhoopTelemetryCache.storeHeartRate(bpm, at: receivedAt)
         lastTelemetryCacheWriteAt = receivedAt
     }
 
     private func applyBatteryObservation(_ observation: BatteryObservation) {
         batteryState.observe(observation)
         guard let level = observation.level else { return }
-        UserDefaults.standard.set(level, forKey: WhoopCollectorKeys.cachedBatteryLevelKey)
-        UserDefaults.standard.set(Date(), forKey: WhoopCollectorKeys.cachedBatteryLevelDateKey)
+        WhoopTelemetryCache.storeBatteryLevel(level)
         WhoopNotificationManager.shared.observeBattery(
             BatteryObservation(level: level, status: batteryStatus)
         )
@@ -487,6 +475,7 @@ final class WhoopCollector: NSObject {
         }
         motionCapture.connected(peripheral.identifier)
         armRealtimeHeartRate()
+        WhoopStrapAlarm.sync(send: sendCommand, record: record)
         scheduleHistoricalSync(after: .seconds(1.5))
     }
 
@@ -497,6 +486,7 @@ final class WhoopCollector: NSObject {
         // Score the night from stored history now; the offload refines it.
         refreshSleepSnapshot(force: true, includeProvisional: true)
         guard isConnected else { return }
+        WhoopStrapAlarm.sync(send: sendCommand, record: record)
         if let peripheral { motionCapture.resumeCleanup(on: peripheral.identifier) }
         beginHistoricalSync()
     }
@@ -669,7 +659,8 @@ final class WhoopCollector: NSObject {
     }
 
     private func scheduleAutomaticHandshakeIfTrusted() {
-        guard UserDefaults.standard.bool(forKey: WhoopCollectorKeys.confirmedBondKey) else { return }
+        // No pairing screen ships: a first bond (new install or strap) opens automatically; iOS prompts.
+        let isFirstBond = !UserDefaults.standard.bool(forKey: WhoopCollectorKeys.confirmedBondKey)
         let expectedSession = connectionSession.token()
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(400))
@@ -680,7 +671,7 @@ final class WhoopCollector: NSObject {
                 !self.helloOutstanding,
                 self.handshakePhase.canAutomaticallyAttempt
             else { return }
-            self.record("Automatically reopening the previously confirmed encrypted bond")
+            self.record(isFirstBond ? "Opening the first encrypted bond" : "Reopening the confirmed encrypted bond")
             self.attemptHandshake()
         }
     }
@@ -692,7 +683,7 @@ final class WhoopCollector: NSObject {
         case .connect:
             if let peripheral { central.connect(peripheral) }
         case .discover:
-            peripheral?.discoverServices([whoop5Service, heartRateService, batteryService])
+            peripheral?.discoverServices([whoop5Service, heartRateService, batteryService, WhoopDeviceInfo.service])
         case .wait: break
         }
     }
@@ -777,7 +768,7 @@ extension WhoopCollector: @preconcurrency CBCentralManagerDelegate {
         lastConnectedAt = .now
         WhoopRuntimeDiagnostics.shared.recordEvent("bluetooth connected")
         record("Connected; discovering WHOOP 5 and Heart Rate services")
-        peripheral.discoverServices([whoop5Service, heartRateService, batteryService])
+        peripheral.discoverServices([whoop5Service, heartRateService, batteryService, WhoopDeviceInfo.service])
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
@@ -843,6 +834,8 @@ extension WhoopCollector: @preconcurrency CBPeripheralDelegate {
                     record("Subscribing to bond-free standard Heart Rate Measurement 2A37 before handshake")
                     peripheral.setNotifyValue(true, for: characteristic)
                 }
+            } else if characteristic.uuid == WhoopDeviceInfo.firmware {
+                peripheral.readValue(for: characteristic)
             } else if WhoopBatteryGATT.characteristicUUIDs.contains(characteristic.uuid) {
                 WhoopBatteryGATT.subscribe(characteristic, on: peripheral)
             } else if notifyUUIDs.contains(characteristic.uuid) {
@@ -911,6 +904,8 @@ extension WhoopCollector: @preconcurrency CBPeripheralDelegate {
                 characteristicUUID: characteristicUUID,
                 deliveredAt: deliveredAt
             )
+        } else if uuid == WhoopDeviceInfo.firmware {
+            WhoopDeviceInfo.storeFirmware(data, record: record)
         } else if uuid == batteryLevelUUID {
             transportPipeline.submitBatteryLevel(data, deliveredAt: deliveredAt)
         } else if uuid == batteryLevelStatusUUID {
