@@ -235,6 +235,23 @@ final class WhoopBluetoothPolicyTests: XCTestCase {
         )
     }
 
+    func testPowerPackSwitchesAwayFromAConnectionThatNeverCompleted() {
+        let stale = UUID()
+        let renamed = UUID()
+        XCTAssertTrue(
+            WhoopPowerPackPolicy.shouldConnect(
+                candidate: renamed, current: nil, currentIsConnected: false))
+        XCTAssertTrue(
+            WhoopPowerPackPolicy.shouldConnect(
+                candidate: renamed, current: stale, currentIsConnected: false))
+        XCTAssertTrue(
+            WhoopPowerPackPolicy.shouldConnect(
+                candidate: stale, current: stale, currentIsConnected: true))
+        XCTAssertFalse(
+            WhoopPowerPackPolicy.shouldConnect(
+                candidate: renamed, current: stale, currentIsConnected: true))
+    }
+
     func testPowerPackBatteryLevelUsesStandardGattPercentage() {
         XCTAssertEqual(WhoopPowerPackPolicy.batteryLevel(Data([0])), 0)
         XCTAssertEqual(WhoopPowerPackPolicy.batteryLevel(Data([97])), 97)

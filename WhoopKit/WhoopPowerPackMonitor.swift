@@ -18,6 +18,16 @@ enum WhoopPowerPackPolicy {
         return name.uppercased().hasPrefix("WBB5BP")
     }
 
+    /// A pending connection never times out in CoreBluetooth, and the pack
+    /// can come back under a new identifier after it fully drains. Only a
+    /// live connection to another pack blocks switching to a candidate.
+    static func shouldConnect(candidate: UUID, current: UUID?, currentIsConnected: Bool) -> Bool {
+        guard let current else { return true }
+        return current == candidate || !currentIsConnected
+    }
+
+    static let connectTimeout: Duration = .seconds(20)
+
     static func batteryLevel(_ data: Data) -> Int? {
         guard let rawLevel = data.first, rawLevel <= 100 else { return nil }
         return Int(rawLevel)
@@ -44,6 +54,7 @@ final class WhoopPowerPackMonitor: NSObject {
     @ObservationIgnored private var batteryCharacteristic: CBCharacteristic?
     @ObservationIgnored private var pollingTask: Task<Void, Never>?
     @ObservationIgnored private var reconnectTask: Task<Void, Never>?
+    @ObservationIgnored private var connectTimeoutTask: Task<Void, Never>?
 
     private let powerPackService = CBUUID(string: WhoopPowerPackPolicy.serviceUUID)
     private let batteryService = CBUUID(string: "180F")
@@ -66,6 +77,7 @@ final class WhoopPowerPackMonitor: NSObject {
     deinit {
         pollingTask?.cancel()
         reconnectTask?.cancel()
+        connectTimeoutTask?.cancel()
     }
 
     func refresh() {
@@ -116,14 +128,47 @@ final class WhoopPowerPackMonitor: NSObject {
     }
 
     private func connect(_ candidate: CBPeripheral) {
-        guard peripheral == nil || peripheral?.identifier == candidate.identifier else { return }
+        guard
+            WhoopPowerPackPolicy.shouldConnect(
+                candidate: candidate.identifier,
+                current: peripheral?.identifier,
+                currentIsConnected: peripheral?.state == .connected
+            )
+        else { return }
+        if let current = peripheral {
+            if current.identifier == candidate.identifier, current.state != .disconnected {
+                return
+            }
+            if current.identifier != candidate.identifier {
+                Self.logger.debug("Replacing unconnected PowerPack with a newly advertised one")
+                central.cancelPeripheralConnection(current)
+            }
+        }
         peripheral = candidate
+        batteryCharacteristic = nil
         candidate.delegate = self
-        central.stopScan()
         Self.logger.debug(
             "Connecting to PowerPack \(candidate.identifier.uuidString, privacy: .public)"
         )
         central.connect(candidate)
+        scheduleConnectTimeout()
+    }
+
+    // Keeps scanning while connecting and gives up on a connection that never
+    // completes, so a pack that returns under a new identifier is found.
+    private func scheduleConnectTimeout() {
+        connectTimeoutTask?.cancel()
+        connectTimeoutTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: WhoopPowerPackPolicy.connectTimeout)
+            guard !Task.isCancelled, let self else { return }
+            self.connectTimeoutTask = nil
+            guard let pending = self.peripheral, pending.state != .connected else { return }
+            Self.logger.error("PowerPack connection timed out; scanning again")
+            self.central.cancelPeripheralConnection(pending)
+            self.peripheral = nil
+            self.batteryCharacteristic = nil
+            self.discoverPowerPack()
+        }
     }
 
     private func applyBatteryLevel(_ data: Data) {
@@ -189,6 +234,7 @@ extension WhoopPowerPackMonitor: @preconcurrency CBCentralManagerDelegate {
             restored.discoverServices([batteryService])
         } else {
             central.connect(restored)
+            scheduleConnectTimeout()
         }
     }
 
@@ -216,6 +262,9 @@ extension WhoopPowerPackMonitor: @preconcurrency CBCentralManagerDelegate {
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         guard self.peripheral?.identifier == peripheral.identifier else { return }
+        connectTimeoutTask?.cancel()
+        connectTimeoutTask = nil
+        central.stopScan()
         batteryState.resetConnection()
         startPolling()
         Self.logger.debug("Connected to PowerPack; discovering battery service")
