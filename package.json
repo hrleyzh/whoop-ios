@@ -7,7 +7,7 @@
     "test:convex-policy": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types --test ToolsNodeTests/*.test.ts"
   },
   "dependencies": {
-    "convex": "1.51.2"
+    "convex": "1.52.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
