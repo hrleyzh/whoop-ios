@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # /// script
-# requires-python = ">=3.11"
-# dependencies = ["numpy==2.3.5", "scikit-learn==1.7.2"]
+# requires-python = ">=3.12"
+# dependencies = ["numpy==2.5.5", "scikit-learn==1.10.0"]
 # ///
 """Backtest and export an account-specific WHOOP-compatible Recovery model.
 
