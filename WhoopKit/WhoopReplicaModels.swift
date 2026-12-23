@@ -18,6 +18,13 @@ enum WhoopReplicaReason: Sendable {
 
 enum WhoopReplicaSyncPolicy {
     static let retryInterval: TimeInterval = 15 * 60
+    /// The backend accepts 512 chunks per snapshot. A larger database can never
+    /// be committed, so preparing one only strands a second full copy.
+    static let maximumSourceBytes = Int64(512 * WhoopReplicaCodec.chunkSize)
+
+    static func snapshotURL(databaseURL: URL) -> URL {
+        databaseURL.deletingLastPathComponent().appendingPathComponent("replica/upload.sqlite3")
+    }
 
     static func shouldStart(
         reason: WhoopReplicaReason,
