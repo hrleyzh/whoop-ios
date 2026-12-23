@@ -7,15 +7,20 @@ struct StrainCalibration: Codable, Sendable {
     let loadScale: Double
     let scoreScale: Double
 
+    // Original workout calibrations used half of maximum HR. Archived
+    // calibrations must retain that meaning when they are decoded again.
+    var minimumHeartRateFraction: Double?
+    private var floorFraction: Double { minimumHeartRateFraction ?? 0.5 }
+
     var isValid: Bool {
-        exponent.isFinite && (0.1...10).contains(exponent)
+        (0...0.9).contains(floorFraction) && exponent.isFinite && (0.1...10).contains(exponent)
             && loadScale.isFinite && loadScale > 0
             && scoreScale.isFinite && (2...15).contains(scoreScale)
     }
 
     func loadPerMinute(heartRate: Double, maximumHeartRate: Double) -> Double {
         let relative = min(max(heartRate / maximumHeartRate, 0), 1)
-        return pow(max((relative - 0.5) / 0.5, 0), exponent)
+        return pow(max((relative - floorFraction) / (1 - floorFraction), 0), exponent)
     }
 
     func score(load: Double) -> Double {

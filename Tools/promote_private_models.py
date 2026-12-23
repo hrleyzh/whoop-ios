@@ -14,11 +14,12 @@ import tempfile
 from pathlib import Path
 from typing import Any, cast
 
-from phone_shipping_core import validate_recovery_model, validate_sleep_model
+from phone_shipping_core import validate_recovery_model, validate_sleep_model, validate_strain_model
 
 MODEL_FILENAMES = {
     "sleep": "whoop-score-model.json",
     "recovery": "whoop-recovery-model.json",
+    "strain": "whoop-strain-model.json",
 }
 SUPPORTING_ASSETS = (
     "whoop-history.json",
@@ -124,6 +125,8 @@ def build_candidates(
     archive: Path,
     official_metrics: Path,
     output: Path,
+    private_root: Path,
+    daily_graphs: Path | None,
 ) -> dict[str, Path]:
     candidates = {kind: output / filename for kind, filename in MODEL_FILENAMES.items()}
     execute(
@@ -147,6 +150,24 @@ def build_candidates(
         ],
         root,
     )
+    current_strain = private_root / MODEL_FILENAMES["strain"]
+    validate_strain_model(current_strain)
+    if daily_graphs is None:
+        candidates.pop("strain")
+    else:
+        execute(
+            [
+                sys.executable,
+                "Tools/backtest_day_strain.py",
+                str(daily_graphs),
+                str(official_metrics),
+                str(archive / "workouts-combined.json"),
+                str(current_strain),
+                str(candidates["strain"]),
+            ],
+            root,
+        )
+        validate_strain_model(candidates["strain"])
     validate_sleep_model(candidates["sleep"])
     validate_recovery_model(candidates["recovery"])
     return candidates
@@ -161,7 +182,7 @@ def verify_swift_candidates(root: Path, private_root: Path, candidates: dict[str
                 raise PromotionError(f"Missing required private asset: {source}")
             (staging / filename).symlink_to(source)
         for kind, filename in MODEL_FILENAMES.items():
-            shutil.copy2(candidates[kind], staging / filename)
+            shutil.copy2(candidates.get(kind, private_root / filename), staging / filename)
         environment = os.environ.copy()
         environment["WHOOP_PRIVATE_SEED_ROOT"] = str(staging)
         execute(["Tools/verify_private_models.sh"], root, environment)
@@ -170,7 +191,8 @@ def verify_swift_candidates(root: Path, private_root: Path, candidates: dict[str
 def promote(private_root: Path, candidates: dict[str, Path]) -> None:
     originals: dict[Path, bytes] = {}
     staged: dict[Path, Path] = {}
-    for kind, filename in MODEL_FILENAMES.items():
+    for kind, candidate_path in candidates.items():
+        filename = MODEL_FILENAMES[kind]
         destination = private_root / filename
         if not destination.is_file():
             raise PromotionError(f"Current private model is missing: {destination}")
@@ -178,7 +200,7 @@ def promote(private_root: Path, candidates: dict[str, Path]) -> None:
         descriptor, name = tempfile.mkstemp(prefix=f".{filename}.", dir=private_root)
         os.close(descriptor)
         temporary = Path(name)
-        shutil.copyfile(candidates[kind], temporary)
+        shutil.copyfile(candidate_path, temporary)
         staged[destination] = temporary
     replaced: list[Path] = []
     try:
@@ -189,7 +211,7 @@ def promote(private_root: Path, candidates: dict[str, Path]) -> None:
         for destination in replaced:
             destination.write_bytes(originals[destination])
         raise PromotionError(
-            f"Could not promote the model pair; prior files restored: {error}"
+            f"Could not promote the models; prior files restored: {error}"
         ) from error
     finally:
         for temporary in staged.values():
@@ -201,6 +223,9 @@ def main() -> int:
     parser.add_argument("--archive", required=True, type=Path)
     parser.add_argument("--private-root", required=True, type=Path)
     parser.add_argument("--official-metrics", type=Path)
+    parser.add_argument(
+        "--daily-graphs", type=Path, help="Also validate and promote the daily cardiovascular curve"
+    )
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
@@ -218,10 +243,21 @@ def main() -> int:
         root,
     )
     with tempfile.TemporaryDirectory(prefix="whoop-model-promotion.") as output_name:
-        candidates = build_candidates(root, archive, official_metrics, Path(output_name))
+        candidates = build_candidates(
+            root, archive, official_metrics, Path(output_name), private_root, args.daily_graphs
+        )
         reports: dict[str, dict[str, float]] = {}
         for kind, candidate_path in candidates.items():
             candidate = load_object(candidate_path, f"candidate {kind} model")
+            if kind == "strain":
+                # The daily trainer compares both curves on the same holdout.
+                # Legacy workout summary errors are on a different target.
+                require_finite(candidate, "strain candidate")
+                reports[kind] = {
+                    key: finite_metric(candidate["evaluation"], key, "strain")
+                    for key in ("baselineMAE", "holdoutMAE", "p90AbsoluteError")
+                }
+                continue
             baseline = load_object(private_root / MODEL_FILENAMES[kind], f"current {kind} model")
             reports[kind] = validate_candidate(
                 kind,

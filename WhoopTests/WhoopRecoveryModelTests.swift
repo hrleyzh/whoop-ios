@@ -91,7 +91,7 @@ extension WhoopSleepStateTests {
         let count = RecoveryScoreFeatureBuilder.featureCount
         let zeros = Array(repeating: 0.0, count: count)
         let ones = Array(repeating: 1.0, count: count)
-        let payload: [String: Any] = [
+        var payload: [String: Any] = [
             "version": "synthetic-recovery",
             "featureVersion": RecoveryScoreFeatureBuilder.version,
             "featureCount": count,
@@ -116,5 +116,16 @@ extension WhoopSleepStateTests {
 
         XCTAssertEqual(prediction.score, 62, accuracy: 0.0001)
         XCTAssertEqual(prediction.confidence, 0.82)
+
+        payload["shortSleepCoefficient"] = -2.0
+        let morning = try JSONDecoder().decode(
+            RecoveryScoreModelBundle.self,
+            from: JSONSerialization.data(withJSONObject: payload)
+        )
+        for (hours, expected) in [(8.0, 62.0), (6, 62), (5, 60), (4, 54), (3, 44), (1, 44)] {
+            features[GeneratedModelFeatures.Sleep.durationIndex] = hours * 60
+            let score = try XCTUnwrap(morning.prediction(features))
+            XCTAssertEqual(score.score, expected, accuracy: 0.0001)
+        }
     }
 }

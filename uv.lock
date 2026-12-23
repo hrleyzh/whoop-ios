@@ -468,6 +468,7 @@ dependencies = [
     { name = "cryptography" },
     { name = "numpy" },
     { name = "scikit-learn" },
+    { name = "scipy" },
 ]
 
 [package.dev-dependencies]
@@ -482,6 +483,7 @@ requires-dist = [
     { name = "cryptography", specifier = "==51.0.1" },
     { name = "numpy", specifier = "==2.5.5" },
     { name = "scikit-learn", specifier = "==1.10.0" },
+    { name = "scipy", specifier = "==1.18.1" },
 ]
 
 [package.metadata.requires-dev]

@@ -440,14 +440,17 @@ python3 -m venv /private/path/whoop-model-venv
 
 The production feature contract uses only values available after cloud access
 ends: sleep duration, efficiency, circular sleep/wake timing, timing agreement,
-and seven nights of history. It first predicts dynamic sleep need and
+and seven nights of history. The need estimator uses lagged durations and
+four-night duration statistics with the existing sparse-history fallback.
+Its Huber loss reduces sensitivity to unusual targets. The full feature
+set still drives consistency and the direct estimate. The model predicts need and
 consistency, maps predicted sufficiency/consistency/efficiency through an RBF
 SVR, and blends 10% of a direct Extra Trees/SVR estimate for stability.
 
 On the 306-night reference archive, the discarded fixed
 `duration / 519 minutes` score had 5.73-point all-night MAE and caused a
 misleading run of 99s. Exact exported sufficiency, consistency, and efficiency
-reproduced WHOOP's score with 0.83-point forward-held-out MAE. The deployable
+reproduced WHOOP's score with 0.83-point forward-held-out MAE. The previous
 local-input model reached 1.68-point forward-held-out MAE, 2.43 RMSE, and R²
 0.920. HRV, RHR, stages, respiration, and ad-hoc stress proxies were evaluated
 and rejected because they worsened unseen-night error. Preserve the rejected
@@ -476,29 +479,25 @@ official daily Steps projection:
   --model-output /private/path/candidates/whoop-recovery-model.json
 ```
 
-The v1 feature contract has 169 values built only from signals the independent
-app can continue producing: local sleep features, HRV, RHR, Steps, seven lags,
-and past-only rolling statistics over 7, 14, 30, and 60 days. For a score on
-day *D*, no feature may read an official Recovery target for *D* or any data
-after *D*. Missing Steps remain missing and are imputed from training data; do
-not replace them with the official answer or a future daily total.
+The original 169-value wire format is preserved. The morning model excludes
+steps and Sleep scores from fitting and prediction, including lagged and rolling
+variants. Their descriptive baselines remain available. The current day's
+steps cannot affect the score or confidence. The sleep inputs include timing,
+duration and efficiency. No input uses a future night.
 
-Validation must be chronological. Random train/test splits leak temporal
-baselines and overstate performance. The current trainer uses four expanding
-forward folds with training cutoffs at 180, 210, 240, and 270 nights, then fits
-the final 70% gradient-boosting / 30% ridge blend only after recording the
-forward metrics. The reference 306-night dataset produced 126 unseen
-validation nights with:
+A bounded term accounts for unusually short nights. The training fold fits
+a coefficient on squared hours below six, capped at three hours of shortfall,
+controlling for HRV and resting HR relative to the previous 30 readings.
+This is an empirical feature, not a clinical cutoff. The 70% boosted tree
+and 30% ridge blend estimates the remaining score. The phone adds the term
+back before clamping. Older bundles omit the term and keep their prior behavior.
 
-- mean absolute error: 4.79 points;
-- root mean squared error: 6.70 points;
-- R²: 0.875;
-- median absolute error: 3.46 points;
-- 90th-percentile absolute error: 10.59 points; and
-- 63.49% of estimates within five points.
+Validation uses expanding forward folds at 180, 210, 240 and 270 nights.
+Earlier versions used full-day steps and archived Sleep scores. Their reported
+errors do not describe performance with only morning data.
 
-These figures are an honest backtest on one history, not official-WHOOP parity
-or a guarantee for another person. The fitted model is private because its
+Backtests measure agreement on one history. They cannot establish accuracy
+on future strap data. The fitted model is private because its
 tree thresholds, imputers, coefficients, and baselines are derived from health
 history. Store model version, feature version, training count/date, validation
 metrics, every prediction input, confidence, component counterfactuals,
@@ -524,8 +523,19 @@ counts, rejects MAE/RMSE/p90 error above the absolute or current-model
 regression limits in `Tools/model_promotion_policy.json`, checks the generated
 feature contract, runs the same synthetic Python/Swift golden vectors, and
 loads/predicts with the candidate bundles in `WhoopPrivateTests`. Only after
-all checks pass does it replace the model pair, with rollback if the second
-replacement fails.
+all checks pass does it replace the candidates, rolling back on a failed replacement.
+
+With the optional `--daily-graphs` directory, the same command also fits
+the cardiovascular curve from archived daily tilt-view heart-rate graphs.
+The trainer counts each observed minute once, excludes known strength
+dates from fitting and evaluates the last 64 dates before refitting.
+Both curves are compared to daily labels on the same dates. The candidate
+must lower mean absolute error, stay within one point on average and avoid
+increasing the 90th percentile. These graphs approximate minute exposure.
+The phone integrates observed seconds and retains the six-second gap cap.
+Without daily graphs the current curve stays in the private test bundle.
+Keep new assets staged separately until installing the matching runtime.
+Old versions cannot interpret the new curve floor or short-night coefficient.
 
 ## 9. Rebuild, retry, and idempotency rules
 
