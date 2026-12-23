@@ -5,7 +5,7 @@ import SQLite3
 
 /// Local sleep and recovery score backfills and analysis.
 extension WhoopStore {
-    /// Replays retained raw sleep-state evidence once for each score model
+    /// Replays retained raw sleep-state evidence for each materialization
     /// version. Without this, an app update would fix future nights but leave
     /// the handful of locally scored pre-update nights on the old duration-only
     /// formula forever merely because they fell outside the 48-hour live window.
@@ -16,6 +16,12 @@ extension WhoopStore {
             let marker = try? metadataValue(database: database, key: "local-sleep-score-backfill"),
             marker != .value(Self.localSource)
         else { return false }
+        if case .value(let previous) = marker,
+            previous.hasPrefix(Self.localSourcePrefix), previous.hasSuffix(Self.sleepMaterialization),
+            let model = Self.bundledSleepScoreModel
+        {
+            return rescoreMaterializedSleep(database: database, previousSource: previous, predict: model.prediction)
+        }
         let sql = """
             SELECT \(Self.historicalRowColumns)
             FROM whoop_historical_sample
@@ -77,6 +83,71 @@ extension WhoopStore {
             return rewrote
         } catch {
             execute("ROLLBACK")
+            return false
+        }
+    }
+
+    /// When only the model changes, the published duration, timing and efficiency
+    /// already passed the evidence gates. Read one row per night, preserving the
+    /// observations and official scores. A failed pass keeps the old marker.
+    func rescoreMaterializedSleep(
+        database: OpaquePointer, previousSource: String,
+        predict: ([Double]) -> SleepScoreModelBundle.Prediction?
+    ) -> Bool {
+        guard execute("BEGIN IMMEDIATE") else { return false }
+        var committed = false
+        defer { if !committed { _ = execute("ROLLBACK") } }
+        let read = """
+            SELECT date_key, sleep_duration_minutes, sleep_efficiency_percentage,
+                   sleep_start_minute, sleep_end_minute
+            FROM daily_health_metric WHERE source = ? ORDER BY date_key
+            """
+        let write = """
+            UPDATE daily_health_metric
+            SET sleep_score = ?, sleep_need_minutes = ?, sleep_consistency_percentage = ?,
+                sleep_sufficiency_percentage = ?, source = ?, source_updated_at = ?, imported_at = ?
+            WHERE date_key = ? AND source = ?
+            """
+        do {
+            let nights: [SleepScoreNight] = try SQLiteRead.rows(
+                database, sql: read, bindings: [.text(previousSource)]
+            ) { row in
+                guard let key = textColumn(row, 0), DayKey(rawValue: key) != nil,
+                    let duration = doubleColumn(row, 1), let efficiency = doubleColumn(row, 2),
+                    let start = doubleColumn(row, 3), let end = doubleColumn(row, 4)
+                else { throw StoreError.queryFailed("Missing materialized sleep input") }
+                return SleepScoreNight(
+                    dateKey: key, durationMinutes: duration,
+                    efficiencyPercentage: efficiency, startMinute: start, endMinute: end)
+            }
+            var pointer: OpaquePointer?
+            guard sqlite3_prepare_v2(database, write, -1, &pointer, nil) == SQLITE_OK,
+                let statement = pointer
+            else { return false }
+            defer { sqlite3_finalize(statement) }
+            let now = Date()
+            let stamp = ISO8601DateFormatter().string(from: now)
+            for night in nights {
+                let history = try scoreHistory(before: night.dateKey)
+                let features = SleepScoreFeatureBuilder.features(current: night, history: history)
+                guard let result = predict(features) else { return false }
+                sqlite3_reset(statement)
+                sqlite3_bind_double(statement, 1, result.score)
+                sqlite3_bind_double(statement, 2, result.sleepNeedMinutes)
+                sqlite3_bind_double(statement, 3, result.consistencyPercentage)
+                sqlite3_bind_double(statement, 4, result.sufficiencyPercentage)
+                bind(Self.localSource, to: 5, in: statement)
+                bind(stamp, to: 6, in: statement)
+                sqlite3_bind_double(statement, 7, now.timeIntervalSince1970)
+                bind(night.dateKey, to: 8, in: statement)
+                bind(previousSource, to: 9, in: statement)
+                guard sqlite3_step(statement) == SQLITE_DONE, sqlite3_changes(database) == 1 else { return false }
+            }
+            guard setMetadataValue(database: database, key: "local-sleep-score-backfill", value: Self.localSource)
+            else { return false }
+            committed = execute("COMMIT")
+            return committed && !nights.isEmpty
+        } catch {
             return false
         }
     }
