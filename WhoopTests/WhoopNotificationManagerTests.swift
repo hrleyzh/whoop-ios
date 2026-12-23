@@ -187,9 +187,51 @@ final class WhoopNotificationManagerTests: XCTestCase {
         XCTAssertEqual(trigger.timeInterval, 30 * 60, accuracy: 0.01)
 
         fixture.manager.observeWristState(isWorn: true, observedAt: now.addingTimeInterval(120))
-        XCTAssertEqual(fixture.scheduler.removedPending, [["whoop.not-worn.30-minutes"]])
-        XCTAssertEqual(fixture.scheduler.removedDelivered, [["whoop.not-worn.30-minutes"]])
+        XCTAssertEqual(fixture.scheduler.removedPending.last, ["whoop.not-worn.30-minutes"])
+        XCTAssertEqual(fixture.scheduler.removedDelivered.last, ["whoop.not-worn.30-minutes"])
         XCTAssertNil(fixture.defaults.object(forKey: WhoopNotificationManager.Key.notWornSince))
+    }
+
+    func testConfirmedRemovalReplacesGapWarningUntilWristOn() async throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let f = try makeFixture(now: now)
+        f.manager.observePersistedSample(at: now)
+        await eventually { f.scheduler.requests.count == 1 }
+        XCTAssertEqual(f.scheduler.requests.first?.content.title, "No new WHOOP data")
+        f.manager.observeWristState(isWorn: false, observedAt: now.addingTimeInterval(-120))
+        f.manager.observePersistedSample(at: now)
+        await eventually { f.scheduler.requests.count == 2 }
+        XCTAssertEqual(f.scheduler.removedPending.last, [WhoopCollectionMonitor.identifier])
+        XCTAssertEqual(f.scheduler.removedDelivered.last, [WhoopCollectionMonitor.identifier])
+        let reminder = try XCTUnwrap(f.scheduler.requests.last)
+        XCTAssertEqual(reminder.content.title, "Your WHOOP is off your wrist")
+        XCTAssertTrue(reminder.content.body.contains("30 minutes"))
+        XCTAssertEqual((reminder.trigger as? UNTimeIntervalNotificationTrigger)?.timeInterval, 1680)
+        f.manager.observeWristState(isWorn: true, observedAt: now)
+        await eventually { f.scheduler.requests.count == 3 }
+        let warning = try XCTUnwrap(f.scheduler.requests.last)
+        XCTAssertEqual(warning.identifier, WhoopCollectionMonitor.identifier)
+        XCTAssertEqual((warning.trigger as? UNTimeIntervalNotificationTrigger)?.timeInterval, 3600)
+    }
+
+    func testRelaunchDuringRemovalAndRecoveryWithoutWristOn() async throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let f = try makeFixture(now: now)
+        f.defaults.set(true, forKey: WhoopCollectorKeys.confirmedBondKey)
+        f.defaults.set(now.addingTimeInterval(-2700), forKey: WhoopNotificationManager.Key.notWornSince)
+        f.defaults.set(now.addingTimeInterval(-7200), forKey: WhoopCollectionMonitor.anchorKey)
+        f.manager.configure()
+        await eventually { f.scheduler.requests.count == 1 }
+        XCTAssertTrue(try XCTUnwrap(f.scheduler.requests.first).content.body.contains("45 minutes"))
+        f.manager.observePersistedSample(at: now.addingTimeInterval(-600))
+        f.manager.observePersistedSample(at: now.addingTimeInterval(1))
+        f.manager.observePersistedSample(at: now.addingTimeInterval(-60))
+        f.manager.observePersistedSample(at: now.addingTimeInterval(-60))
+        XCTAssertNotNil(f.defaults.object(forKey: WhoopNotificationManager.Key.notWornSince))
+        f.manager.observePersistedSample(at: now)
+        await eventually { f.scheduler.requests.count == 2 }
+        XCTAssertNil(f.defaults.object(forKey: WhoopNotificationManager.Key.notWornSince))
+        XCTAssertEqual(f.scheduler.requests.last?.identifier, WhoopCollectionMonitor.identifier)
     }
 
     private func makeFixture(now: Date = Date(timeIntervalSince1970: 1_800_000_000)) throws -> Fixture {

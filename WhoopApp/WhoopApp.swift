@@ -90,6 +90,7 @@ final class WhoopNotificationManager: NSObject, UNUserNotificationCenterDelegate
     private var isConfigured = false
     private var pendingIdentifiers: Set<String> = []
     private var wristStateGeneration = 0
+    private var recoverySampleAt: Date?
 
     private static let notWornIdentifier = "whoop.not-worn.30-minutes"
     private static let notWornDelay: TimeInterval = 30 * 60
@@ -122,7 +123,11 @@ final class WhoopNotificationManager: NSObject, UNUserNotificationCenterDelegate
         guard !isConfigured else { return }
         isConfigured = true
         scheduler.install(delegate: self)
-        if defaults.bool(forKey: WhoopCollectorKeys.confirmedBondKey) { collectionMonitor.start() }
+        if let since = notWornSince {
+            observeWristState(isWorn: false, observedAt: since)
+        } else if defaults.bool(forKey: WhoopCollectorKeys.confirmedBondKey) {
+            collectionMonitor.start()
+        }
         Task { @MainActor [weak self] in
             guard let self else { return }
             guard await scheduler.authorizationStatus() == .notDetermined else { return }
@@ -172,6 +177,20 @@ final class WhoopNotificationManager: NSObject, UNUserNotificationCenterDelegate
     }
 
     func observePersistedSample(at sampleAt: Date) {
+        if let since = notWornSince {
+            // A missed wrist-on must not disable the watchdog forever. Require
+            // progress beyond trailing history, never one isolated sample.
+            let current = now()
+            guard sampleAt.timeIntervalSince(since) > 300,
+                (0...300).contains(current.timeIntervalSince(sampleAt))
+            else { return }
+            guard let first = recoverySampleAt, current.timeIntervalSince(first) <= 300 else {
+                recoverySampleAt = sampleAt
+                return
+            }
+            guard sampleAt.timeIntervalSince(first) >= 60 else { return }
+            endRemoval()
+        }
         collectionMonitor.observePersistedSample(at: sampleAt)
     }
 
@@ -231,31 +250,44 @@ final class WhoopNotificationManager: NSObject, UNUserNotificationCenterDelegate
         defaults.set(fullChargeNotified, forKey: Key.fullChargeNotified)
     }
 
-    func observeWristState(isWorn: Bool, observedAt: Date = .now) {
-        wristStateGeneration &+= 1
-        let generation = wristStateGeneration
+    private var notWornSince: Date? {
+        defaults.object(forKey: Key.notWornSince) as? Date
+    }
 
+    private func endRemoval() {
+        recoverySampleAt = nil
+        wristStateGeneration &+= 1
+        let wasOff = notWornSince != nil
+        defaults.removeObject(forKey: Key.notWornSince)
+        defaults.set(false, forKey: Key.notWornReminderScheduled)
+        scheduler.removePendingNotificationRequests(withIdentifiers: [Self.notWornIdentifier])
+        scheduler.removeDeliveredNotifications(withIdentifiers: [Self.notWornIdentifier])
+        if wasOff { collectionMonitor.start() }
+    }
+
+    func observeWristState(isWorn: Bool, observedAt: Date = .now) {
         if isWorn {
-            defaults.removeObject(forKey: Key.notWornSince)
-            defaults.set(false, forKey: Key.notWornReminderScheduled)
-            scheduler.removePendingNotificationRequests(withIdentifiers: [Self.notWornIdentifier])
-            scheduler.removeDeliveredNotifications(withIdentifiers: [Self.notWornIdentifier])
+            endRemoval()
             return
         }
 
+        recoverySampleAt = nil
+        let startedAt = notWornSince ?? observedAt
+        defaults.set(startedAt, forKey: Key.notWornSince)
+        collectionMonitor.pauseForRemoval()
         guard !defaults.bool(forKey: Key.notWornReminderScheduled),
             !pendingIdentifiers.contains(Self.notWornIdentifier)
         else { return }
 
-        let startedAt = defaults.object(forKey: Key.notWornSince) as? Date ?? observedAt
-        defaults.set(startedAt, forKey: Key.notWornSince)
+        let generation = wristStateGeneration
         let elapsed = max(0, now().timeIntervalSince(startedAt))
         let remainingDelay = max(1, Self.notWornDelay - elapsed)
+        let minutes = Int(max(Self.notWornDelay, elapsed) / 60)
 
         deliver(
             identifier: Self.notWornIdentifier,
             title: "Your WHOOP is off your wrist",
-            body: "It’s been off for 30 minutes. Put it back on to keep collecting data.",
+            body: "It’s been off for \(minutes) minutes. Put it back on to keep collecting data.",
             after: remainingDelay
         ) { [weak self] succeeded in
             guard let self else { return }
@@ -263,6 +295,9 @@ final class WhoopNotificationManager: NSObject, UNUserNotificationCenterDelegate
                 self.scheduler.removePendingNotificationRequests(
                     withIdentifiers: [Self.notWornIdentifier]
                 )
+                if let since = self.notWornSince {
+                    self.observeWristState(isWorn: false, observedAt: since)
+                }
                 return
             }
             if succeeded {
