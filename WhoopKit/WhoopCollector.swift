@@ -241,7 +241,7 @@ final class WhoopCollector: NSObject {
             return
         }
         if let isWorn = deviceClock.persisted(summary, store: store),
-            isWorn != lastObservedWristState
+            !isWorn || isWorn != lastObservedWristState
         {
             lastObservedWristState = isWorn
             WhoopNotificationManager.shared.observeWristState(isWorn: isWorn)

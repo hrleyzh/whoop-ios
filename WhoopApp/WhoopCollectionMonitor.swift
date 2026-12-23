@@ -40,6 +40,22 @@ final class WhoopCollectionMonitor {
         enqueue(anchor)
     }
 
+    // A confirmed removal explains the gap. Discard the old deadline so
+    // putting the strap back on starts a new collection window.
+    func pauseForRemoval() {
+        started = false
+        pendingAnchor = nil
+        scheduledAnchor = nil
+        attemptedAnchor = nil
+        defaults.removeObject(forKey: Self.anchorKey)
+        clearWarning()
+    }
+
+    private func clearWarning() {
+        scheduler.removePendingNotificationRequests(withIdentifiers: [Self.identifier])
+        scheduler.removeDeliveredNotifications(withIdentifiers: [Self.identifier])
+    }
+
     func observePersistedSample(at sampleAt: Date) {
         let current = now()
         // Replayed history, duplicate packets and future device clocks are
@@ -68,9 +84,8 @@ final class WhoopCollectionMonitor {
                 self.inFlightAnchor = anchor
                 self.attemptedAnchor = anchor
                 let content = UNMutableNotificationContent()
-                content.title = "Open WHOOP"
-                content.body =
-                    "Keep the WHOOP app running so your data can stay up to date."
+                content.title = "No new WHOOP data"
+                content.body = "Open WHOOP to check the connection."
                 content.sound = .default
                 content.threadIdentifier = "whoop.local"
                 let delay = max(1, anchor.addingTimeInterval(Self.timeout).timeIntervalSince(self.now()))
@@ -81,6 +96,11 @@ final class WhoopCollectionMonitor {
                 )
                 do {
                     try await self.scheduler.add(request)
+                    // Removal can race an outstanding notification-center write.
+                    guard self.started else {
+                        self.clearWarning()
+                        continue
+                    }
                     self.scheduledAnchor = anchor
                     if self.now().timeIntervalSince(anchor) < Self.timeout {
                         self.scheduler.removeDeliveredNotifications(withIdentifiers: [Self.identifier])

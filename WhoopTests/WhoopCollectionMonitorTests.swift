@@ -86,6 +86,22 @@ final class WhoopCollectionMonitorTests: XCTestCase {
         XCTAssertEqual(f.scheduler.maximumConcurrentAdds, 1)
     }
 
+    func testRemovalClearsAnOutstandingWriteAndDropsQueuedProgress() async throws {
+        let f = try fixture()
+        f.scheduler.hold = true
+        f.monitor.start()
+        await eventually { f.scheduler.attempts == 1 }
+        f.clock.date.addTimeInterval(400)
+        f.monitor.observePersistedSample(at: f.clock.date)
+        f.monitor.pauseForRemoval()
+        f.scheduler.hold = false
+        f.scheduler.release()
+        await eventually { f.scheduler.removedPending.count == 2 }
+        XCTAssertEqual(f.scheduler.attempts, 1)
+        XCTAssertNil(f.defaults.object(forKey: WhoopCollectionMonitor.anchorKey))
+        XCTAssertEqual(f.scheduler.removedPending.last, [WhoopCollectionMonitor.identifier])
+    }
+
     func testFutureSavedClockIsDiscardedOnStart() async throws {
         let f = try fixture()
         f.defaults.set(f.clock.date.addingTimeInterval(86400), forKey: WhoopCollectionMonitor.anchorKey)
@@ -136,6 +152,7 @@ private final class MonitorScheduler: WhoopNotificationScheduling {
     var hold = false
     var attempts = 0
     var requests: [UNNotificationRequest] = []
+    var removedPending: [[String]] = []
     var removedDelivered: [[String]] = []
     private var continuation: CheckedContinuation<Void, Never>?
     private var concurrentAdds = 0
@@ -144,7 +161,7 @@ private final class MonitorScheduler: WhoopNotificationScheduling {
     func install(delegate: UNUserNotificationCenterDelegate) {}
     func authorizationStatus() async -> UNAuthorizationStatus { .authorized }
     func requestAuthorization(options: UNAuthorizationOptions) async throws -> Bool { true }
-    func removePendingNotificationRequests(withIdentifiers identifiers: [String]) {}
+    func removePendingNotificationRequests(withIdentifiers identifiers: [String]) { removedPending.append(identifiers) }
     func removeDeliveredNotifications(withIdentifiers identifiers: [String]) { removedDelivered.append(identifiers) }
     func release() {
         continuation?.resume()
