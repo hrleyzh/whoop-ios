@@ -42,7 +42,12 @@ final class WhoopReplicaCoordinator: WhoopReplicaScheduling {
     }
 
     func requestSync(reason: WhoopReplicaReason) {
-        guard isForeground(), task == nil, configuration != nil, sourceURL != nil else { return }
+        guard isForeground(), task == nil, configuration != nil, let sourceURL else { return }
+        let sourceBytes = (try? sourceURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+        guard Int64(sourceBytes) <= WhoopReplicaSyncPolicy.maximumSourceBytes else {
+            Self.logger.info("Phone replica skipped: the database is larger than the hosted limit")
+            return
+        }
         let requestedAt = now()
         guard
             WhoopReplicaSyncPolicy.shouldStart(
@@ -70,9 +75,7 @@ final class WhoopReplicaCoordinator: WhoopReplicaScheduling {
 
     private func performSync(createdAt: Date) async {
         guard let configuration, let sourceURL else { return }
-        let directory = sourceURL.deletingLastPathComponent()
-            .appendingPathComponent("replica", isDirectory: true)
-        let snapshotURL = directory.appendingPathComponent("upload.sqlite3")
+        let snapshotURL = WhoopReplicaSyncPolicy.snapshotURL(databaseURL: sourceURL)
         defer {
             if Task.isCancelled {
                 // A short foreground visit is not a failed upload; the next

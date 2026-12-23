@@ -1,21 +1,25 @@
 #!/usr/bin/env python3
 """Pull and restore the phone's progressive chunk backup (`backup/`).
 
-The app keeps `backup/<table>/<chunk>.sqlite3` plus `manifest.json`; each chunk
+The app keeps `backup/<table>/<chunk>.sqlite3.gz` plus `manifest.json`; each chunk
 holds one 65,536-row rowid range and a version bumped by triggers on every
 change. `pull` copies only chunks whose version changed since the last pull, so
 a routine pull is the new data, never the whole multi-gigabyte history, and it
-works over Wi-Fi. `restore` rebuilds a SQLite database from the local copy and
+works over Wi-Fi. The local copy is always gzip, including chunks an older app
+build wrote uncompressed. `restore` rebuilds a SQLite database from the local copy and
 checks per-table row counts against the manifest.
 """
 
 from __future__ import annotations
 
 import argparse
+import gzip
 import json
+import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -55,6 +59,50 @@ def _copy(device: str, remote: str, destination: Path) -> bool:
     return True
 
 
+def _plain(root: Path, key: str) -> Path:
+    return root / f"{key}.sqlite3"
+
+
+def _compressed(root: Path, key: str) -> Path:
+    return root / f"{key}.sqlite3.gz"
+
+
+def compact(root: Path, key: str) -> None:
+    """Replaces an uncompressed local chunk once its gzip reads back identical."""
+    plain, target = _plain(root, key), _compressed(root, key)
+    data = plain.read_bytes()
+    partial = target.with_name("." + target.name + ".partial")
+    partial.write_bytes(gzip.compress(data, 6, mtime=0))
+    if gzip.decompress(partial.read_bytes()) != data:
+        partial.unlink()
+        raise OSError(f"{key}: compressed copy does not match")
+    partial.chmod(0o600)
+    partial.replace(target)
+    plain.unlink()
+
+
+def _pull_chunk(device: str, root: Path, key: str, entry: dict[str, Any]) -> bool:
+    if entry.get("encoding") != "gzip":
+        if not _copy(device, f"{key}.sqlite3", _plain(root, key)):
+            return False
+        compact(root, key)
+        return True
+    incoming = root / f"{key}.incoming.gz"
+    if not _copy(device, f"{key}.sqlite3.gz", incoming):
+        return False
+    try:
+        with gzip.open(incoming) as stream:
+            while stream.read(1 << 20):
+                pass
+    except (OSError, EOFError):
+        incoming.unlink()
+        return False
+    # First: a leftover older plain copy must never replace the newer gzip.
+    _plain(root, key).unlink(missing_ok=True)
+    incoming.replace(_compressed(root, key))
+    return True
+
+
 def changed_chunks(remote: dict[str, Any], local: dict[str, Any] | None, root: Path) -> list[str]:
     """Chunks whose version differs from the last pulled manifest, newest first."""
     old = (local or {}).get("chunks", {})
@@ -62,7 +110,7 @@ def changed_chunks(remote: dict[str, Any], local: dict[str, Any] | None, root: P
         key
         for key, entry in remote.get("chunks", {}).items()
         if old.get(key, {}).get("version") != entry["version"]
-        or not (root / f"{key}.sqlite3").exists()
+        or not (_compressed(root, key).exists() or _plain(root, key).exists())
     ]
     return sorted(keys, key=lambda k: (-int(k.rsplit("/", 1)[1]), k))
 
@@ -79,13 +127,20 @@ def pull(device: str, root: Path) -> dict[str, Any]:
     merged = dict(remote)
     merged["chunks"] = dict((local or {}).get("chunks", {}))
     for key in changed_chunks(remote, local, root):
-        if _copy(device, f"{key}.sqlite3", root / f"{key}.sqlite3"):
+        if _pull_chunk(device, root, key, remote["chunks"][key]):
             merged["chunks"][key] = remote["chunks"][key]
             pulled.append(key)
         else:
             failed.append(key)
+    for name in remote.get("superseded") or {}:
+        target = root / "superseded" / name
+        if not target.exists() and not _copy(device, f"superseded/{name}", target):
+            failed.append(f"superseded/{name}")
     local_path.write_text(json.dumps(merged, indent=1, sort_keys=True))
     fresh.unlink()
+    for key in merged["chunks"]:
+        if _plain(root, key).exists():
+            compact(root, key)
     return {"pulled": len(pulled), "failed": failed, "phone_pending": remote.get("pending", 0)}
 
 
@@ -95,13 +150,19 @@ def restore(root: Path, output: Path) -> dict[str, int]:
     if output.exists():
         sys.exit(f"{output} exists")
     database = sqlite3.connect(output)
+    scratch = tempfile.mkdtemp(prefix="whoop-restore-")
     try:
         for sql in manifest["tables"].values():
             database.execute(sql)
         counts: dict[str, int] = {}
         for key in sorted(manifest["chunks"]):
             table = key.rsplit("/", 1)[0]
-            database.execute("ATTACH DATABASE ? AS chunk", (str(root / f"{key}.sqlite3"),))
+            source = _plain(root, key)
+            if not source.exists():
+                source = Path(scratch) / "chunk.sqlite3"
+                with gzip.open(_compressed(root, key)) as packed, source.open("wb") as unpacked:
+                    shutil.copyfileobj(packed, unpacked)
+            database.execute("ATTACH DATABASE ? AS chunk", (str(source),))
             columns = [row[1] for row in database.execute(f'PRAGMA table_info("{table}")')]
             names = ", ".join(f'"{c}"' for c in columns)
             database.execute(
@@ -117,6 +178,7 @@ def restore(root: Path, output: Path) -> dict[str, int]:
         return counts
     finally:
         database.close()
+        shutil.rmtree(scratch, ignore_errors=True)
 
 
 def main() -> int:

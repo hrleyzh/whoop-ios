@@ -41,6 +41,11 @@ final class WhoopDiagnosticsReader: @unchecked Sendable {
                 } catch {
                     WhoopStore.logger.error("Chunk backup failed: \(error.localizedDescription, privacy: .public)")
                 }
+                do {
+                    try WhoopRedundantCopies.reclaim(databaseURL: url, now: now)
+                } catch {
+                    WhoopStore.logger.error("Copy cleanup failed: \(error.localizedDescription, privacy: .public)")
+                }
             }
         }
     }

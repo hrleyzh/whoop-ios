@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import gzip
 import json
 import sqlite3
 from pathlib import Path
 
-from phone_chunk_backup import changed_chunks, restore
+import phone_chunk_backup
+import pytest
+from phone_chunk_backup import changed_chunks, compact, pull, restore
 
 SCHEMA = "CREATE TABLE t (id TEXT PRIMARY KEY, value INTEGER)"
 
@@ -42,3 +45,58 @@ def test_restore_rebuilds_rows_and_checks_counts(tmp_path: Path) -> None:
         (65537, "c"),
     ]
     database.close()
+
+
+def test_pull_accepts_both_encodings_and_keeps_only_gzip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    phone, root = tmp_path / "phone", tmp_path / "mac"
+    _chunk(phone / "t/0.sqlite3", [(1, "a", 1)])
+    _chunk(phone / "t/1.sqlite3", [(65537, "b", 2)])
+    compact(phone, "t/1")
+    (phone / "superseded").mkdir()
+    (phone / "superseded/old.sqlite3.gz").write_bytes(gzip.compress(b"rows"))
+    manifest = {
+        "tables": {"t": SCHEMA},
+        "superseded": {"old.sqlite3.gz": 1},
+        "chunks": {
+            "t/0": {"version": 1, "rows": 1},
+            "t/1": {"version": 1, "rows": 1, "encoding": "gzip"},
+        },
+    }
+    (phone / "manifest.json").write_text(json.dumps(manifest))
+    # An untouched chunk from an earlier pull is still uncompressed here.
+    _chunk(root / "t/1.sqlite3", [(65537, "stale", 0)])
+
+    def copy(_device: str, remote: str, destination: Path) -> bool:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes((phone / remote).read_bytes())
+        return True
+
+    monkeypatch.setattr(phone_chunk_backup, "_copy", copy)
+    assert pull("device", root) == {"pulled": 2, "failed": [], "phone_pending": 0}
+    assert sorted(p.name for p in (root / "t").iterdir()) == ["0.sqlite3.gz", "1.sqlite3.gz"]
+    assert (root / "superseded/old.sqlite3.gz").exists()
+    assert pull("device", root)["pulled"] == 0
+    output = tmp_path / "restored.sqlite3"
+    assert restore(root, output) == {"t": 2}
+    database = sqlite3.connect(output)
+    assert database.execute("SELECT id FROM t ORDER BY rowid").fetchall() == [("a",), ("b",)]
+    database.close()
+
+
+def test_damaged_gzip_is_not_accepted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def copy(_device: str, remote: str, destination: Path) -> bool:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(
+            json.dumps(
+                {"tables": {}, "chunks": {"t/0": {"version": 1, "encoding": "gzip"}}}
+            ).encode()
+            if remote == "manifest.json"
+            else gzip.compress(b"rows" * 100)[:-9]
+        )
+        return True
+
+    monkeypatch.setattr(phone_chunk_backup, "_copy", copy)
+    assert pull("device", tmp_path)["failed"] == ["t/0"]
+    assert not (tmp_path / "t/0.sqlite3.gz").exists()

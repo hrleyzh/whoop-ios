@@ -7,8 +7,9 @@ import SQLite3
 /// Rows live in fixed rowid ranges (`chunkShift` bits, 65,536 rows). Triggers
 /// bump a per-chunk version on every insert, update and delete, so a pass only
 /// re-reads chunks that actually changed; it never scans or hashes the growing
-/// history. Each changed chunk becomes `backup/<table>/<chunk>.sqlite3`, and a
-/// small manifest lists versions so a Mac pull copies only changed chunk files.
+/// history. Each changed chunk becomes `backup/<table>/<chunk>.sqlite3.gz`, and
+/// a small manifest lists versions so a Mac pull copies only changed chunk
+/// files. Uncompressed chunks from earlier builds are converted in later passes.
 enum WhoopChunkBackup {
     static let directoryName = "backup"
     static let trackingTable = "whoop_backup_chunk"
@@ -90,6 +91,10 @@ enum WhoopChunkBackup {
         var version: Int64
         var rows: Int64
         var bytes: Int64
+        /// "gzip", or nil for an uncompressed chunk from an earlier build.
+        var encoding: String?
+
+        var fileExtension: String { encoding == nil ? "sqlite3" : "sqlite3.gz" }
     }
 
     struct Manifest: Codable, Equatable {
@@ -103,6 +108,8 @@ enum WhoopChunkBackup {
         var chunks: [String: ChunkEntry]
         /// Chunks still waiting after the last bounded pass.
         var pending: Int
+        /// Rows saved from removed database copies: file name to size.
+        var superseded: [String: Int64]?
     }
 
     static func manifestURL(directory: URL) -> URL { directory.appendingPathComponent("manifest.json") }
@@ -140,7 +147,7 @@ enum WhoopChunkBackup {
         let fileManager = FileManager.default
         var dirty = versions.filter { key, version in
             manifest.chunks[key]?.version != version
-                || !fileManager.fileExists(atPath: directory.appendingPathComponent(key + ".sqlite3").path)
+                || !fileManager.fileExists(atPath: chunkURL(key, manifest.chunks[key], directory).path)
         }.map(\.key)
         // Each table's newest chunk first, round-robin across tables: small
         // tables and today's rows land in the first pass, old history trickles.
@@ -165,6 +172,23 @@ enum WhoopChunkBackup {
             written.append(key)
         }
         manifest.pending = dirty.count - written.count
+        // Never compress ahead of unsaved changes.
+        if manifest.pending == 0 {
+            for key in manifest.chunks.keys.sorted() where manifest.chunks[key]?.encoding == nil {
+                if Date().timeIntervalSince(started) > budget { break }
+                do {
+                    let bytes = try WhoopGzip.compressFile(
+                        at: chunkURL(key, manifest.chunks[key], directory),
+                        to: directory.appendingPathComponent(key + ".sqlite3.gz"))
+                    manifest.chunks[key]?.bytes = bytes
+                    manifest.chunks[key]?.encoding = "gzip"
+                } catch {
+                    // The uncompressed chunk stays valid; this pass must still publish its manifest.
+                    logger.error("Could not compress \(key, privacy: .public)")
+                }
+            }
+        }
+        manifest.superseded = WhoopRedundantCopies.savedFiles(backupDirectory: directory)
         manifest.updatedAt = ISO8601DateFormatter().string(from: now)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
@@ -172,10 +196,21 @@ enum WhoopChunkBackup {
         try encoder.encode(manifest).write(
             to: manifestURL(directory: directory),
             options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        // Only after the manifest names the compressed file.
+        for (key, entry) in manifest.chunks where entry.encoding != nil {
+            let plain = directory.appendingPathComponent(key + ".sqlite3")
+            if fileManager.fileExists(atPath: plain.path), fileManager.fileExists(atPath: plain.path + ".gz") {
+                try? fileManager.removeItem(at: plain)
+            }
+        }
         if !written.isEmpty {
             logger.info("Backed up \(written.count) chunks; \(manifest.pending) pending")
         }
         return PassResult(written: written, pending: manifest.pending)
+    }
+
+    private static func chunkURL(_ key: String, _ entry: ChunkEntry?, _ directory: URL) -> URL {
+        directory.appendingPathComponent(key + "." + (entry?.fileExtension ?? "sqlite3"))
     }
 
     private static func chunkNumber(_ key: String) -> Int64 {
@@ -220,9 +255,10 @@ enum WhoopChunkBackup {
     {
         let tableDirectory = directory.appendingPathComponent(table, isDirectory: true)
         try FileManager.default.createDirectory(at: tableDirectory, withIntermediateDirectories: true)
-        let finalURL = tableDirectory.appendingPathComponent("\(chunk).sqlite3")
+        let finalURL = tableDirectory.appendingPathComponent("\(chunk).sqlite3.gz")
         let temporaryURL = tableDirectory.appendingPathComponent(".\(chunk).partial.sqlite3")
         try? FileManager.default.removeItem(at: temporaryURL)
+        defer { try? FileManager.default.removeItem(at: temporaryURL) }
         var handle: OpaquePointer?
         guard
             sqlite3_open_v2(
@@ -264,15 +300,8 @@ enum WhoopChunkBackup {
         let rows = Int64(try strings(database, "SELECT COUNT(*) FROM rows").first ?? "0") ?? 0
         sqlite3_close(database)
         closed = true
-        try? FileManager.default.setAttributes(
-            [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: temporaryURL.path)
-        if FileManager.default.fileExists(atPath: finalURL.path) {
-            _ = try FileManager.default.replaceItemAt(finalURL, withItemAt: temporaryURL)
-        } else {
-            try FileManager.default.moveItem(at: temporaryURL, to: finalURL)
-        }
-        let bytes = (try? FileManager.default.attributesOfItem(atPath: finalURL.path)[.size] as? Int64) ?? 0
-        return ChunkEntry(version: version, rows: rows, bytes: bytes)
+        let bytes = try WhoopGzip.compressFile(at: temporaryURL, to: finalURL)
+        return ChunkEntry(version: version, rows: rows, bytes: bytes, encoding: "gzip")
     }
 
     // MARK: SQLite helpers

@@ -24,7 +24,10 @@ final class WhoopChunkBackupTests: XCTestCase {
             """)
     }
 
-    private func chunkRows(_ url: URL) throws -> Int {
+    private func chunkRows(_ packed: URL) throws -> Int {
+        let url = packed.deletingLastPathComponent().appendingPathComponent("unpacked-\(UUID().uuidString)")
+        try WhoopGzip.decode(Data(contentsOf: packed)).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
         var handle: OpaquePointer?
         XCTAssertEqual(sqlite3_open_v2(url.path, &handle, SQLITE_OPEN_READONLY, nil), SQLITE_OK)
         let database = try XCTUnwrap(handle)
@@ -50,7 +53,7 @@ final class WhoopChunkBackupTests: XCTestCase {
         let first = try WhoopChunkBackup.runPass(databaseURL: url, now: now)
         XCTAssertTrue(first.written.contains("daily_health_metric/0"))
         XCTAssertEqual(first.pending, 0)
-        let chunkURL = directory.appendingPathComponent("backup/daily_health_metric/0.sqlite3")
+        let chunkURL = directory.appendingPathComponent("backup/daily_health_metric/0.sqlite3.gz")
         XCTAssertEqual(try chunkRows(chunkURL), 2)
 
         // Nothing changed: no table is re-read, nothing is rewritten.
@@ -67,6 +70,52 @@ final class WhoopChunkBackupTests: XCTestCase {
         XCTAssertEqual(manifest.chunks["daily_health_metric/0"]?.rows, 3)
         XCTAssertNotNil(manifest.tables["daily_health_metric"])
         XCTAssertNil(manifest.tables[WhoopChunkBackup.trackingTable])
+    }
+
+    func testUncompressedChunksAreConvertedWithoutChangingTheirContents() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let url = directory.appendingPathComponent("sleep.sqlite3")
+        let store = WhoopStore(databaseURL: url, runBackgroundDecoding: false)
+        defer {
+            store.shutdownForTesting()
+            try? FileManager.default.removeItem(at: directory)
+        }
+        try insertDays(url, ["2026-11-01", "2026-11-02"])
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        try WhoopChunkBackup.runPass(databaseURL: url, now: now)
+        // Recreate what the previous build left: a plain file and no encoding.
+        let backup = directory.appendingPathComponent("backup")
+        let packed = backup.appendingPathComponent("daily_health_metric/0.sqlite3.gz")
+        let plain = backup.appendingPathComponent("daily_health_metric/0.sqlite3")
+        let original = try WhoopGzip.decode(Data(contentsOf: packed))
+        try original.write(to: plain)
+        try FileManager.default.removeItem(at: packed)
+        var manifest = try XCTUnwrap(WhoopChunkBackup.loadManifest(directory: backup))
+        manifest.chunks["daily_health_metric/0"]?.encoding = nil
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        try encoder.encode(manifest).write(to: WhoopChunkBackup.manifestURL(directory: backup))
+
+        let pass = try WhoopChunkBackup.runPass(databaseURL: url, now: now)
+        XCTAssertEqual(pass.written, [], "conversion must not re-read the database")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: plain.path))
+        XCTAssertEqual(try WhoopGzip.decode(Data(contentsOf: packed)), original)
+        let converted = try XCTUnwrap(WhoopChunkBackup.loadManifest(directory: backup))
+        XCTAssertEqual(converted.chunks["daily_health_metric/0"]?.encoding, "gzip")
+        XCTAssertEqual(
+            converted.chunks["daily_health_metric/0"]?.version, manifest.chunks["daily_health_metric/0"]?.version)
+    }
+
+    func testGzipDetectsDamage() throws {
+        let plain = Data((0..<200_000).map { UInt8(truncatingIfNeeded: $0 / 7) })
+        let packed = try WhoopGzip.encode(plain)
+        XCTAssertLessThan(packed.count, plain.count)
+        XCTAssertEqual(try WhoopGzip.decode(packed), plain)
+        var damaged = packed
+        damaged[damaged.count - 6] ^= 1
+        XCTAssertThrowsError(try WhoopGzip.decode(damaged))
+        XCTAssertThrowsError(try WhoopGzip.decode(packed.prefix(packed.count / 2)))
+        XCTAssertThrowsError(try WhoopGzip.decode(Data()))
     }
 
     func testSmallTablesAreNotStarvedByLargeOnes() throws {
