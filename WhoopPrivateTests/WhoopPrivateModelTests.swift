@@ -3,6 +3,14 @@ import XCTest
 @testable import Whoop
 
 final class WhoopPrivateModelTests: XCTestCase {
+    func testPrivateCardiovascularCurveDecodes() throws {
+        let model = try XCTUnwrap(WhoopStrainModel.load())
+        let maximum = model.maximumHeartRate
+        XCTAssertEqual(
+            model.calibration.loadPerMinute(heartRate: maximum, maximumHeartRate: maximum), 1, accuracy: 1e-12)
+        XCTAssertEqual(model.calibration.loadPerMinute(heartRate: 0, maximumHeartRate: maximum), 0)
+    }
+
     func testPrivateRecoveryModelMatchesPythonExporter() throws {
         let model = try XCTUnwrap(
             RecoveryScoreModelBundle.load(),
@@ -16,10 +24,17 @@ final class WhoopPrivateModelTests: XCTestCase {
 
         let prediction = try XCTUnwrap(model.prediction(features))
 
-        XCTAssertEqual(model.version, "whoop5_local_recovery_v1_gbt_ridge")
+        XCTAssertEqual(model.version, "whoop5_local_recovery_v2_morning")
         XCTAssertTrue(prediction.score.isFinite)
         XCTAssertTrue((0...99).contains(prediction.score))
-        XCTAssertEqual(prediction.confidence, 0.82)
+        XCTAssertEqual(prediction.confidence, 0.90)
+        XCTAssertNotNil(model.shortSleepCoefficient)
+        features[GeneratedModelFeatures.Recovery.currentStepsIndex] = 25_000
+        features[GeneratedModelFeatures.Recovery.currentSleepScoreIndex] = 1
+        let changed = try XCTUnwrap(model.prediction(features))
+        XCTAssertEqual(prediction.score, changed.score)
+        XCTAssertEqual(prediction.confidence, changed.confidence)
+        XCTAssertEqual(changed.stepsComponent, 0)
     }
 
     func testPrivateSleepScoreModelDecodesAndPredicts() throws {
@@ -42,7 +57,7 @@ final class WhoopPrivateModelTests: XCTestCase {
             SleepScoreFeatureBuilder.features(current: current, history: [])
         )
 
-        XCTAssertEqual(model.version, "whoop5_local_v5_score_staged_1")
+        XCTAssertEqual(model.version, "whoop5_local_v6_duration_history")
         XCTAssertNotNil(prediction)
         XCTAssertTrue((0...99).contains(prediction ?? -1))
     }

@@ -97,3 +97,59 @@ def test_python_features_match_shared_golden_vectors() -> None:
     )
     assert recovery_fixture["featureNames"] == RECOVERY_FEATURE_NAMES
     assert np.allclose(recovery_features, recovery_fixture["features"], atol=1e-12)
+
+
+def test_short_sleep_is_bounded_and_history_independent() -> None:
+    x = np.zeros((5, recovery.FEATURE_COUNT))
+    x[:, 0] = [60, 180, 240, 360, 480]
+    assert recovery.short_sleep(x).tolist() == [9, 9, 4, 0, 0]
+    x[:, 1:] = 999
+    assert recovery.short_sleep(x).tolist() == [9, 9, 4, 0, 0]
+
+
+def test_export_uses_only_morning_inputs(tmp_path: Path) -> None:
+    rng = np.random.default_rng(42)
+    x = rng.uniform(0.5, 1.5, size=(60, recovery.FEATURE_COUNT))
+    x[:, 0] *= 360
+    y = 60 + 10 * x[:, 50] - 2 * recovery.short_sleep(x)
+    output = tmp_path / "recovery.json"
+    recovery.export_model(output, x, y, date(2025, 1, 1), {})
+    model = json.loads(output.read_text())
+    excluded = [
+        i
+        for i, name in enumerate(RECOVERY_FEATURE_NAMES)
+        if "steps" in name or "sleepScore" in name
+    ]
+    assert all(model["ridgeModel"]["coefficients"][i] == 0 for i in excluded)
+    assert all(
+        set(tree["features"]).isdisjoint(excluded) for tree in model["boostedModel"]["trees"]
+    )
+    altered = x.copy()
+    altered[:, excluded] = 999
+    recovery.export_model(output, altered, y, date(2025, 1, 1), {})
+    changed = json.loads(output.read_text())
+    for key in ("shortSleepCoefficient", "boostedModel"):
+        assert changed[key] == model[key]
+    assert changed["ridgeModel"]["coefficients"] == model["ridgeModel"]["coefficients"]
+
+
+def test_duration_model_export_preserves_feature_indices() -> None:
+    rng = np.random.default_rng(19)
+    x = rng.normal(size=(48, len(SLEEP_FEATURE_NAMES)))
+    cols = sleep.NEED_COLUMNS
+    assert [SLEEP_FEATURE_NAMES[i] for i in cols] == [
+        f"lag{i}.durationMinutes" for i in range(1, 8)
+    ] + ["summary.durationMean4", "summary.durationStandardDeviation4"]
+    trained = sleep.need_model().fit(x[:, cols], 500 + 30 * x[:, cols[0]])
+    exported = sleep.serialize_boosted(trained, cols)
+    for row in x:
+        value = exported["initialPrediction"]
+        for tree in exported["trees"]:
+            node = 0
+            while tree["childrenLeft"][node] >= 0:
+                i = tree["features"][node]
+                assert i in cols
+                branch = "childrenLeft" if row[i] <= tree["thresholds"][node] else "childrenRight"
+                node = tree[branch][node]
+            value += exported["learningRate"] * tree["values"][node]
+        assert np.isclose(value, trained.predict(row[None, cols])[0], atol=1e-9, rtol=0)

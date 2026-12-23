@@ -19,6 +19,7 @@ import numpy as np
 from generated_model_features import (
     SLEEP_AGREEMENT_WEIGHTS,
     SLEEP_FEATURE_COUNT,
+    SLEEP_FEATURE_NAMES,
     SLEEP_FEATURE_VERSION,
 )
 from sklearn.ensemble import ExtraTreesRegressor, GradientBoostingRegressor
@@ -28,7 +29,7 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.svm import SVR
 
 FEATURE_VERSION = SLEEP_FEATURE_VERSION
-MODEL_VERSION = "whoop5_local_v5_score_staged_1"
+MODEL_VERSION = "whoop5_local_v6_duration_history"
 FOREST_WEIGHT = 0.75
 DIRECT_WEIGHT = 0.10
 RECENCY_WEIGHTS = SLEEP_AGREEMENT_WEIGHTS
@@ -171,12 +172,22 @@ def models() -> tuple[ExtraTreesRegressor, Any]:
     return forest, svr
 
 
+# Estimate need from duration history. Keep the full input contract for
+# consistency and direct score predictions, including sparse-history fallbacks.
+NEED_COLUMNS = [
+    i
+    for i, name in enumerate(SLEEP_FEATURE_NAMES)
+    if (name.startswith("lag") and name.endswith(".durationMinutes"))
+    or name.startswith("summary.duration")
+]
+
+
 def need_model() -> GradientBoostingRegressor:
     return GradientBoostingRegressor(
         n_estimators=250,
         max_depth=2,
-        min_samples_leaf=3,
-        loss="squared_error",
+        min_samples_leaf=6,
+        loss="huber",
         learning_rate=0.025,
         random_state=3,
     )
@@ -226,12 +237,14 @@ def metrics(observed: np.ndarray, predicted: np.ndarray) -> dict[str, float]:
     }
 
 
-def serialize_tree(estimator: Any) -> dict[str, Any]:
+def serialize_tree(estimator: Any, columns: list[int] | None = None) -> dict[str, Any]:
     tree = estimator.tree_
     return {
         "childrenLeft": tree.children_left.tolist(),
         "childrenRight": tree.children_right.tolist(),
-        "features": tree.feature.tolist(),
+        "features": [
+            columns[i] if columns is not None and i >= 0 else i for i in tree.feature.tolist()
+        ],
         "thresholds": tree.threshold.tolist(),
         "values": tree.value[:, 0, 0].tolist(),
     }
@@ -250,11 +263,13 @@ def serialize_svr(pipeline: Any) -> dict[str, Any]:
     }
 
 
-def serialize_boosted(model: GradientBoostingRegressor) -> dict[str, Any]:
+def serialize_boosted(
+    model: GradientBoostingRegressor, columns: list[int] | None = None
+) -> dict[str, Any]:
     return {
         "initialPrediction": float(np.asarray(model.init_.constant_).ravel()[0]),
         "learningRate": float(model.learning_rate),
-        "trees": [serialize_tree(row[0]) for row in model.estimators_],
+        "trees": [serialize_tree(row[0], columns) for row in model.estimators_],
     }
 
 
@@ -272,7 +287,7 @@ def export_model(
     consistencies = np.asarray([night["consistency"] for night in nights])
     efficiencies = np.asarray([night["efficiency"] for night in nights])
     durations = inputs[:, 0]
-    need_predictor = need_model().fit(inputs, needs)
+    need_predictor = need_model().fit(inputs[:, NEED_COLUMNS], needs)
     consistency_predictor = consistency_model().fit(inputs, consistencies)
     pillars = np.column_stack(
         (np.minimum(100, durations / needs * 100), consistencies, efficiencies)
@@ -289,7 +304,7 @@ def export_model(
         "extraTreesWeight": FOREST_WEIGHT,
         "trees": [serialize_tree(tree) for tree in forest.estimators_],
         "svr": serialize_svr(pipeline),
-        "needModel": serialize_boosted(need_predictor),
+        "needModel": serialize_boosted(need_predictor, NEED_COLUMNS),
         "consistencyModel": serialize_boosted(consistency_predictor),
         "pillarSVR": serialize_svr(pillar_predictor),
     }
@@ -324,7 +339,7 @@ def main() -> None:
     )
 
     predicted_need_observed, predicted_needs = chronological_predictions(
-        inputs, np.asarray([night["need"] for night in nights]), need_model
+        inputs[:, NEED_COLUMNS], np.asarray([night["need"] for night in nights]), need_model
     )
     predicted_consistency_observed, predicted_consistencies = chronological_predictions(
         inputs, np.asarray([night["consistency"] for night in nights]), consistency_model
@@ -354,7 +369,7 @@ def main() -> None:
     staged_prediction = np.asarray(staged_values)
     local_ensemble = DIRECT_WEIGHT * direct_prediction + (1 - DIRECT_WEIGHT) * staged_prediction
 
-    local_validation = metrics(observed, local_ensemble)
+    local_validation = metrics(observed, np.clip(local_ensemble, 0, 99))
 
     report = {
         "nights": len(nights),

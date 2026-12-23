@@ -5,9 +5,9 @@
 # ///
 """Backtest and export an account-specific WHOOP-compatible Recovery model.
 
-The feature contract intentionally uses only fields the independent app can
-continue producing: local sleep features, HRV, RHR, Steps, and past-only
-history. The official WHOOP Recovery score is retained solely as the target.
+The model uses sleep timing, duration, efficiency, HRV, RHR and their history.
+Step totals and sleep scores are excluded from both fitted estimators.
+The official WHOOP Recovery score is retained solely as the target.
 Fitted parameters are private health data and must be written outside Git.
 """
 
@@ -21,16 +21,20 @@ from typing import Any, cast
 
 import backtest_sleep_score as sleep_model
 import numpy as np
-from generated_model_features import RECOVERY_FEATURE_COUNT, RECOVERY_FEATURE_VERSION
+from generated_model_features import (
+    RECOVERY_FEATURE_COUNT,
+    RECOVERY_FEATURE_NAMES,
+    RECOVERY_FEATURE_VERSION,
+)
 from sklearn.ensemble import GradientBoostingRegressor
 from sklearn.impute import SimpleImputer
-from sklearn.linear_model import Ridge
+from sklearn.linear_model import LinearRegression, Ridge
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 FEATURE_VERSION = RECOVERY_FEATURE_VERSION
-MODEL_VERSION = "whoop5_local_recovery_v1_gbt_ridge"
+MODEL_VERSION = "whoop5_local_recovery_v2_morning"
 FEATURE_COUNT = RECOVERY_FEATURE_COUNT
 BOOSTED_WEIGHT = 0.70
 
@@ -157,6 +161,37 @@ def ridge_model() -> Any:
     return make_pipeline(SimpleImputer(strategy="median"), StandardScaler(), Ridge(alpha=1))
 
 
+# Retain the wire layout for archived models, but exclude all lags, rolling
+# summaries and current values of end-of-day steps and proprietary Sleep scores.
+MORNING_COLUMNS = [
+    i
+    for i, name in enumerate(RECOVERY_FEATURE_NAMES)
+    if not {"steps", "sleepScore"}.intersection(name.split("."))
+]
+RATIO_COLUMNS = [
+    RECOVERY_FEATURE_NAMES.index("rolling30." + key + ".ratio") for key in ("hrv", "rhr")
+]
+
+
+def short_sleep(inputs: np.ndarray) -> np.ndarray:
+    # A bounded feature for unusually short nights, not a recommended duration.
+    return np.asarray(np.clip(6 - inputs[:, 0] / 60, 0, 3) ** 2)
+
+
+def fit_morning(inputs: np.ndarray, targets: np.ndarray) -> tuple[Any, Any, Any, float]:
+    # Learn the short-night effect after accounting for relative HRV and RHR.
+    # Fit inside each chronological fold so future nights cannot set the slope.
+    deficit = short_sleep(inputs)
+    controls = np.column_stack((inputs[:, RATIO_COLUMNS], deficit))
+    slope = float(LinearRegression().fit(controls, targets).coef_[-1])
+    residual = targets - slope * deficit
+    selected = inputs[:, MORNING_COLUMNS]
+    imputer = SimpleImputer(strategy="median").fit(selected)
+    boosted = boosted_model().fit(imputer.transform(selected), residual)
+    ridge = ridge_model().fit(selected, residual)
+    return imputer, boosted, ridge, slope
+
+
 def chronological_validation(inputs: np.ndarray, targets: np.ndarray) -> dict[str, float]:
     observed: list[float] = []
     predicted: list[float] = []
@@ -165,14 +200,13 @@ def chronological_validation(inputs: np.ndarray, targets: np.ndarray) -> dict[st
         end = starts[position + 1] if position + 1 < len(starts) else len(targets)
         train_inputs = inputs[:start]
         train_targets = targets[:start]
-        test_inputs = inputs[start:end]
-        imputer = SimpleImputer(strategy="median").fit(train_inputs)
-        boosted = boosted_model().fit(imputer.transform(train_inputs), train_targets)
-        ridge = ridge_model().fit(train_inputs, train_targets)
+        test_inputs = inputs[start:end, MORNING_COLUMNS]
+        imputer, boosted, ridge, slope = fit_morning(train_inputs, train_targets)
         fold_prediction = BOOSTED_WEIGHT * boosted.predict(imputer.transform(test_inputs))
         fold_prediction += (1 - BOOSTED_WEIGHT) * ridge.predict(test_inputs)
+        fold_prediction += slope * short_sleep(inputs[start:end])
         observed.extend(targets[start:end])
-        predicted.extend(np.clip(fold_prediction, 0, 100))
+        predicted.extend(np.clip(fold_prediction, 0, 99))
 
     actual = np.asarray(observed)
     estimate = np.asarray(predicted)
@@ -188,15 +222,10 @@ def chronological_validation(inputs: np.ndarray, targets: np.ndarray) -> dict[st
     }
 
 
-def serialize_tree(estimator: Any) -> dict[str, Any]:
-    tree = estimator.tree_
-    return {
-        "childrenLeft": tree.children_left.tolist(),
-        "childrenRight": tree.children_right.tolist(),
-        "features": tree.feature.tolist(),
-        "thresholds": tree.threshold.tolist(),
-        "values": tree.value[:, 0, 0].tolist(),
-    }
+def expand(values: np.ndarray, fill: float = 0.0) -> list[float]:
+    full = np.full(FEATURE_COUNT, fill, dtype=float)
+    full[MORNING_COLUMNS] = values
+    return cast(list[float], full.tolist())
 
 
 def export_model(
@@ -206,11 +235,9 @@ def export_model(
     trained_through: date,
     validation: dict[str, float],
 ) -> None:
-    imputer = SimpleImputer(strategy="median").fit(inputs)
-    imputed = imputer.transform(inputs)
-    boosted = boosted_model().fit(imputed, targets)
-    ridge = ridge_model().fit(inputs, targets)
-    ridge_imputer = ridge.named_steps["simpleimputer"]
+    _, boosted, ridge, slope = fit_morning(inputs, targets)
+    # Preserve descriptive baselines for the existing component display.
+    medians = SimpleImputer(strategy="median").fit(inputs).statistics_.tolist()
     scaler = ridge.named_steps["standardscaler"]
     estimator = ridge.named_steps["ridge"]
     payload = {
@@ -221,17 +248,14 @@ def export_model(
         "trainedThrough": trained_through.isoformat(),
         "forwardValidation": validation,
         "boostedWeight": BOOSTED_WEIGHT,
-        "imputerMedians": imputer.statistics_.tolist(),
-        "boostedModel": {
-            "initialPrediction": float(np.asarray(boosted.init_.constant_).ravel()[0]),
-            "learningRate": float(boosted.learning_rate),
-            "trees": [serialize_tree(row[0]) for row in boosted.estimators_],
-        },
+        "shortSleepCoefficient": slope,
+        "imputerMedians": medians,
+        "boostedModel": sleep_model.serialize_boosted(boosted, MORNING_COLUMNS),
         "ridgeModel": {
-            "imputerMedians": ridge_imputer.statistics_.tolist(),
-            "means": scaler.mean_.tolist(),
-            "scales": scaler.scale_.tolist(),
-            "coefficients": estimator.coef_.tolist(),
+            "imputerMedians": medians,
+            "means": expand(scaler.mean_),
+            "scales": expand(scaler.scale_, 1.0),
+            "coefficients": expand(estimator.coef_),
             "intercept": float(estimator.intercept_),
         },
     }

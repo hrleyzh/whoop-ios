@@ -385,6 +385,7 @@ struct RecoveryScoreModelBundle: Decodable, Sendable {
     let version: String
     let featureVersion: String
     let featureCount: Int
+    let shortSleepCoefficient: Double?
     let boostedWeight: Double
     let imputerMedians: [Double]
     let boostedModel: SleepScoreModelBundle.GradientBoostedModel
@@ -409,7 +410,8 @@ struct RecoveryScoreModelBundle: Decodable, Sendable {
         }
         return Prediction(
             score: min(99, max(0, full)),
-            confidence: input[GeneratedModelFeatures.Recovery.currentStepsIndex].isFinite
+            confidence: shortSleepCoefficient != nil
+                || input[GeneratedModelFeatures.Recovery.currentStepsIndex].isFinite
                 ? 0.90 : 0.82,
             hrvComponent: component(GeneratedModelFeatures.Recovery.hrvIndices),
             rhrComponent: component(GeneratedModelFeatures.Recovery.rhrIndices),
@@ -426,7 +428,11 @@ struct RecoveryScoreModelBundle: Decodable, Sendable {
         guard let boosted = boostedModel.predict(prepared),
             let ridge = ridgeModel.predict(prepared)
         else { return nil }
-        return boostedWeight * boosted + (1 - boostedWeight) * ridge
+        let base = boostedWeight * boosted + (1 - boostedWeight) * ridge
+        guard let coefficient = shortSleepCoefficient else { return base }
+        let hours = prepared[GeneratedModelFeatures.Sleep.durationIndex] / 60
+        let deficit = min(3, max(0, 6 - hours))
+        return base + coefficient * deficit * deficit
     }
 
     static func load(from bundle: Bundle = .main) -> RecoveryScoreModelBundle? {

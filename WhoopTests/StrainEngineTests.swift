@@ -63,6 +63,23 @@ final class StrainEngineTests: XCTestCase {
         XCTAssertEqual(reset.score, reference.score, "Smoothing cannot carry old high HR across an outage")
     }
 
+    func testArchivedAndDailyLoadCurves() throws {
+        let legacy = Data(#"{"version":"legacy","exponent":2,"scoreScale":4,"loadScale":1}"#.utf8)
+        var curve = try JSONDecoder().decode(StrainCalibration.self, from: legacy)
+        XCTAssertEqual(curve.loadPerMinute(heartRate: 90, maximumHeartRate: 200), 0)
+        XCTAssertEqual(curve.loadPerMinute(heartRate: 150, maximumHeartRate: 200), 0.25)
+        curve.minimumHeartRateFraction = 0.3
+        let daily = try JSONDecoder().decode(StrainCalibration.self, from: JSONEncoder().encode(curve))
+        XCTAssertTrue(daily.isValid)
+        XCTAssertEqual(daily.loadPerMinute(heartRate: 60, maximumHeartRate: 200), 0)
+        XCTAssertEqual(daily.loadPerMinute(heartRate: 130, maximumHeartRate: 200), 0.25, accuracy: 1e-12)
+        XCTAssertEqual(daily.loadPerMinute(heartRate: 210, maximumHeartRate: 200), 1)
+        for invalid in [-0.1, 1, .nan, .infinity] {
+            curve.minimumHeartRateFraction = invalid
+            XCTAssertFalse(curve.isValid)
+        }
+    }
+
     func testInvalidCalibrationAndWindowsRemainUnavailable() {
         let invalid = StrainCalibration(version: "invalid", exponent: .nan, loadScale: 1, scoreScale: 4)
         for (model, start, end, maximum) in [

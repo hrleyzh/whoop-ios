@@ -675,6 +675,8 @@ def validate_recovery_model(path: Path) -> str:
         raise ShippingError(
             f"Recovery model featureCount is {feature_count}; expected {RECOVERY_FEATURE_COUNT}."
         )
+    if "shortSleepCoefficient" in model or version == "whoop5_local_recovery_v2_morning":
+        finite_number(model.get("shortSleepCoefficient"), "recovery model.shortSleepCoefficient")
     weight = finite_number(model.get("boostedWeight"), "recovery model.boostedWeight")
     if not 0 <= weight <= 1:
         raise ShippingError("recovery model.boostedWeight must be between zero and one.")
@@ -716,6 +718,8 @@ def validate_strain_model(path: Path) -> None:
     calibration = object_dict(model.get("calibration"), "Strain calibration")
     required_string(calibration, "version", "Strain calibration")
     bounds = {"exponent": (0.1, 10.0), "loadScale": (0.000001, 1e9), "scoreScale": (2.0, 15.0)}
+    if "minimumHeartRateFraction" in calibration:
+        bounds["minimumHeartRateFraction"] = (0.0, 0.9)
     for key, (lower, upper) in bounds.items():
         value = calibration.get(key)
         if (

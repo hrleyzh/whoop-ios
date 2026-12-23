@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "sleep": {
-    "modelVersion": "whoop5_local_v5_score_staged_1",
+    "modelVersion": "whoop5_local_v6_duration_history",
     "featureVersion": "whoop_local_features_v1",
     "featureCount": 50,
     "absoluteMaximum": {
@@ -16,7 +16,7 @@
     }
   },
   "recovery": {
-    "modelVersion": "whoop5_local_recovery_v1_gbt_ridge",
+    "modelVersion": "whoop5_local_recovery_v2_morning",
     "featureVersion": "whoop_local_recovery_features_v1",
     "featureCount": 169,
     "absoluteMaximum": {
