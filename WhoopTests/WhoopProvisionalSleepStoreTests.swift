@@ -133,6 +133,45 @@ extension WhoopSleepStateTests {
             "Publication re-buckets exactly the steps the rolling day showed")
     }
 
+    /// Asleep 00:46–03:34 and 07:08–08:28 local, then awake: neither part
+    /// reaches three hours alone.
+    private func splitNight(_ fixture: ProvisionalFixture, awakeUntil end: Date) async throws {
+        let session = try await beginOffload(store: fixture.store, peripheral: fixture.peripheral)
+        try await appendMinutes(fixture, session: session, from: try local(0, 46), through: try local(3, 34), state: 2)
+        try await appendMinutes(fixture, session: session, from: try local(3, 35), through: try local(7, 7), state: 0)
+        try await appendMinutes(fixture, session: session, from: try local(7, 8), through: try local(8, 28), state: 2)
+        try await appendMinutes(fixture, session: session, from: try local(8, 29), through: end, state: 0)
+        _ = try await append(
+            metadataFrame(type: 3), store: fixture.store, peripheral: fixture.peripheral, sessionID: session)
+    }
+
+    func testSplitNightPublishesBothPartsWithoutCountingTheBreak() async throws {
+        let fixture = provisionalFixture()
+        let now = try local(8, 40)
+        try await splitNight(fixture, awakeUntil: now)
+
+        let published = await snapshot(fixture, now: now, publish: true)
+        let record = try XCTUnwrap(published.finalizedRecord)
+        XCTAssertEqual(record.dateKey, "2027-01-15")
+        XCTAssertEqual(try XCTUnwrap(record.sleepDurationMinutes), 248, accuracy: 2)
+        XCTAssertNotNil(record.sleepScore)
+        XCTAssertEqual(storedNightCount(fixture), 1)
+    }
+
+    func testMissedSplitNightIsAddedOnceAfterTheLiveWindowPasses() async throws {
+        let fixture = provisionalFixture()
+        try await splitNight(fixture, awakeUntil: try local(14))
+        let later = try local(12, day: 20)
+        let live = await snapshot(fixture, now: later, publish: true)
+        XCTAssertNil(live.finalizedRecord, "The live window no longer reaches this night")
+
+        let store = fixture.store
+        XCTAssertTrue(store.queue.sync { store.publishMissedSplitNightsIfNeeded(now: later) })
+        XCTAssertEqual(storedNightCount(fixture), 1)
+        XCTAssertFalse(store.queue.sync { store.publishMissedSplitNightsIfNeeded(now: later) })
+        XCTAssertEqual(storedNightCount(fixture), 1)
+    }
+
     func testNapAfterAPublishedNightKeepsTheBankedDay() async throws {
         let fixture = provisionalFixture()
         let now = try await fourHourNightThenWalk(fixture)

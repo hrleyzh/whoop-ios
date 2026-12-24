@@ -14,7 +14,9 @@ awake evidence and a current ambiguous `up` sample finalize immediately, and
 sleep returning within 90 minutes grows the same night and replaces that date's
 morning notification with the corrected summary.
 A completed main sleep also reopens when sleep returns within two hours on the
-same local morning before noon.
+same local morning before noon. A night split by up to five hours awake counts
+as one when the first part is under five hours and ends between midnight and
+6am, and sleep returns before 10am. Only time asleep adds to the duration.
 
 ## Data sources and authority
 

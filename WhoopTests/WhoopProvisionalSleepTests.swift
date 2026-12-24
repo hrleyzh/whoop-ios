@@ -60,8 +60,13 @@ final class WhoopProvisionalSleepPolicyTests: XCTestCase {
                 candidate, isSleeping: false, now: candidate.lastAsleep + minutesAwake * 60,
                 publishedSleepID: nil, timeZone: toronto)
         }
-        XCTAssertTrue(show(short, minutesAwake: 90))
-        XCTAssertFalse(show(short, minutesAwake: 91), "A short sleep falls back after the reopen window")
+        XCTAssertTrue(show(short, minutesAwake: 5 * 60), "A split night can still continue")
+        XCTAssertFalse(show(short, minutesAwake: 5 * 60 + 1), "A short sleep falls back after the split window")
+
+        let nap = WhoopProvisionalSleepCandidate(
+            firstAsleep: try instant(18, 13), lastAsleep: try instant(18, 14), meetsEvidenceGates: false)
+        XCTAssertTrue(show(nap, minutesAwake: 90))
+        XCTAssertFalse(show(nap, minutesAwake: 91), "A nap falls back after the reopen window")
 
         let night = WhoopProvisionalSleepCandidate(
             firstAsleep: try instant(18, 1), lastAsleep: try instant(18, 9), meetsEvidenceGates: true)

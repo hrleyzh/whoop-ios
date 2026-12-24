@@ -4,6 +4,8 @@ enum WhoopAutomaticSleepPolicy {
     static let reopenWindow: TimeInterval = 90 * 60
     static let sameMorningReopenWindow: TimeInterval = 2 * 60 * 60
     static let middleOfNightReopenWindow: TimeInterval = 3 * 60 * 60
+    static let splitNightReopenWindow: TimeInterval = 5 * 60 * 60
+    static let splitNightFirstPartLimit: TimeInterval = 5 * 60 * 60
     static let primarySleepMinimum: TimeInterval = 3 * 60 * 60
 
     /// The ordinary 90-minute window handles interruptions anywhere in a
@@ -32,6 +34,17 @@ enum WhoopAutomaticSleepPolicy {
         if interruption <= middleOfNightReopenWindow,
             wakeHour >= 20 || wakeHour < 4,
             calendar.component(.hour, from: nextAsleep) < 8
+        {
+            return true
+        }
+
+        // A night can also split around a longer break: a short first part that
+        // ends between midnight and 6am, then sleep again before 10am. A first
+        // part past the limit is a whole night, so later sleep stays a nap.
+        if interruption <= splitNightReopenWindow,
+            lastAsleepTimestamp - firstAsleepTimestamp < splitNightFirstPartLimit,
+            wakeHour < 6,
+            calendar.component(.hour, from: nextAsleep) < 10
         {
             return true
         }

@@ -338,17 +338,23 @@ extension WhoopStore {
             latestState: latest.sleepState,
             latestSampleIsCurrent: sampleIsCurrent
         )
-        let asleepRows = rows.filter { $0.sleepState == .asleep }
-        guard !asleepRows.isEmpty else { return .awake(latestDate, []) }
+        let candidates = Self.sleepCandidates(in: rows, latest: latest, latestSampleIsCurrent: sampleIsCurrent)
+        if detectorReportsSleeping { return .sleeping(latestDate, candidates.last) }
+        return .awake(latestDate, candidates)
+    }
 
-        let groups = Self.groupedAsleepRows(asleepRows)
+    /// Every sleep in the rows, oldest first.
+    static func sleepCandidates(
+        in rows: [HistoricalRow], latest: HistoricalRow, latestSampleIsCurrent: Bool
+    ) -> [SleepCandidate] {
+        let asleepRows = rows.filter { $0.sleepState == .asleep }
         var candidates: [SleepCandidate] = []
-        for session in groups {
+        for session in groupedAsleepRows(asleepRows) {
             guard let firstSleep = session.first, let lastSleep = session.last else { continue }
             let sessionRows = rows.filter {
                 $0.timestamp >= firstSleep.timestamp && $0.timestamp <= lastSleep.timestamp
             }
-            let cadence = Self.cadenceSeconds(of: sessionRows)
+            let cadence = cadenceSeconds(of: sessionRows)
             let wakeRows = rows.filter {
                 $0.timestamp > lastSleep.timestamp && $0.sleepState != .asleep
             }
@@ -359,21 +365,20 @@ extension WhoopStore {
                     firstSleep: firstSleep,
                     lastSleep: lastSleep,
                     latest: latest,
-                    latestSampleIsCurrent: sampleIsCurrent,
+                    latestSampleIsCurrent: latestSampleIsCurrent,
                     cadenceSeconds: cadence,
                     // State 3 ("up") may bridge two state-2 runs into one night,
                     // but is not sleep by itself. Group with the asleep rows and
                     // measure with them; only an `up` stretch that still looks
                     // like sleep is added back, by `WhoopQuietUpPolicy`.
-                    sleepSeconds: Self.elapsedSeconds(across: session, cadence: cadence),
+                    sleepSeconds: elapsedSeconds(across: session, cadence: cadence),
                     bridgedSleepSeconds: WhoopQuietUpPolicy.bridgedSleepSeconds(
                         session: sessionRows, cadence: cadence),
-                    sessionCoverage: Self.observedFraction(of: sessionRows, cadence: cadence),
-                    wakeSeconds: Self.elapsedSeconds(across: wakeRows, cadence: cadence)
+                    sessionCoverage: observedFraction(of: sessionRows, cadence: cadence),
+                    wakeSeconds: elapsedSeconds(across: wakeRows, cadence: cadence)
                 ))
         }
-        if detectorReportsSleeping { return .sleeping(latestDate, candidates.last) }
-        return .awake(latestDate, candidates)
+        return candidates
     }
 
     /// Automatic path. Explicit awake finalizes immediately; current `up`

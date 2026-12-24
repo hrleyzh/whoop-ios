@@ -143,6 +143,26 @@ extension WhoopSleepStateTests {
         )
     }
 
+    func testSplitNightJoinsAroundALongBreakButKeepsNapsApart() throws {
+        let timeZone = try XCTUnwrap(TimeZone(identifier: "America/Toronto"))
+        let formatter = ISO8601DateFormatter()
+        func joins(_ first: String, _ last: String, _ next: String) throws -> Bool {
+            let times = try [first, last, next].map {
+                try XCTUnwrap(formatter.date(from: "2027-01-\($0):00-05:00")).timeIntervalSince1970
+            }
+            return WhoopAutomaticSleepPolicy.shouldMergeAsleepRuns(
+                firstAsleepTimestamp: times[0], lastAsleepTimestamp: times[1],
+                nextAsleepTimestamp: times[2], timeZone: timeZone)
+        }
+        XCTAssertTrue(try joins("14T00:46", "14T03:34", "14T07:08"))
+        XCTAssertTrue(try joins("14T02:30", "14T05:20", "14T09:10"), "A later bedtime splits the same way")
+        XCTAssertTrue(try joins("14T00:30", "14T02:00", "14T07:00"), "Five hours is the longest break")
+        XCTAssertFalse(try joins("14T00:30", "14T02:00", "14T07:01"))
+        XCTAssertFalse(try joins("13T20:30", "13T21:15", "14T00:40"), "An evening nap stays separate")
+        XCTAssertFalse(try joins("13T22:00", "14T05:30", "14T09:00"), "A whole night keeps a later nap apart")
+        XCTAssertFalse(try joins("14T03:00", "14T05:30", "14T10:05"), "Late-morning sleep stays separate")
+    }
+
     func testExtendedReopenDoesNotMergeShortSleepOrAfternoonNap() throws {
         let timeZone = try XCTUnwrap(TimeZone(identifier: "America/Toronto"))
         let formatter = ISO8601DateFormatter()

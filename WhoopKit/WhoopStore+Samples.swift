@@ -282,16 +282,21 @@ extension WhoopStore {
     /// Detects the latest main sleep without storing anything. Keeping detection
     /// separate from finalization lets automatic timing and evidence gates decide
     /// when a coherent night is ready to publish.
-    /// The 48-hour window every sleep decision is made from.
-    func recentHistoricalRows(now: Date, through: Date? = nil) throws -> [HistoricalRow] {
+    static let sleepDecisionWindow: TimeInterval = 48 * 60 * 60
+
+    /// The window every live sleep decision is made from.
+    func recentHistoricalRows(
+        now: Date, through: Date? = nil, window: TimeInterval = sleepDecisionWindow
+    ) throws -> [HistoricalRow] {
         guard let database else { throw StoreError.databaseUnavailable }
-        return try Self.recentHistoricalRows(database: database, now: now, through: through)
+        return try Self.recentHistoricalRows(database: database, now: now, through: through, window: window)
     }
 
     static func recentHistoricalRows(
-        database: OpaquePointer, now: Date, through: Date? = nil
+        database: OpaquePointer, now: Date, through: Date? = nil,
+        window: TimeInterval = sleepDecisionWindow
     ) throws -> [HistoricalRow] {
-        let cutoff = now.addingTimeInterval(-48 * 60 * 60).timeIntervalSince1970
+        let cutoff = now.addingTimeInterval(-window).timeIntervalSince1970
         let sql = """
             SELECT \(historicalRowColumns)
             FROM whoop_historical_sample
