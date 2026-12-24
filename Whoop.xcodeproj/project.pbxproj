@@ -44,6 +44,7 @@
 		2DA5A7D63E4D4D70B07C87A8 /* MetricValue.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78CD24782068746F29FD7B6F /* MetricValue.swift */; };
 		2EA611F55BEF6F809FC3C6C0 /* WhoopSleepDiagnosticsBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = C165A98B62EE4209E32AD60C /* WhoopSleepDiagnosticsBuilder.swift */; };
 		2F2CB1F7BED132EA6BC440AC /* WhoopReliabilityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAB9D3941F5FFD1334BEAE1B /* WhoopReliabilityTests.swift */; };
+		34CA60F132F8002B93D1B53D /* WhoopStore+SplitNights.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0044E48BFF92D2B5C6FB881C /* WhoopStore+SplitNights.swift */; };
 		3761C19C10CAEFB639597281 /* WhoopQuietUpPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A1C36E4BFADD0A1CEB95895 /* WhoopQuietUpPolicy.swift */; };
 		3796E9CEF633502664496647 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9146F4B7DFC3DBF290107B22 /* Theme.swift */; };
 		3DD45BF2FB3D5926BA1D9DEA /* WhoopDeploymentHealthReporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC44A235E27B4A1BFEA1351E /* WhoopDeploymentHealthReporter.swift */; };
@@ -189,6 +190,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		0044E48BFF92D2B5C6FB881C /* WhoopStore+SplitNights.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "WhoopStore+SplitNights.swift"; sourceTree = "<group>"; };
 		00F41658E05AEA539DDE3490 /* WhoopCollectionMonitorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhoopCollectionMonitorTests.swift; sourceTree = "<group>"; };
 		00FEA2BA6119CC2812C7F013 /* WhoopRuntimeDiagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhoopRuntimeDiagnostics.swift; sourceTree = "<group>"; };
 		0168ED1DE822741F86F99E8C /* WhoopStillnessNudges.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhoopStillnessNudges.swift; sourceTree = "<group>"; };
@@ -452,6 +454,7 @@
 				F40C5D8EC1EC825FE871C1D4 /* WhoopStore+Samples.swift */,
 				EA8135191F79E9179B3ED69F /* WhoopStore+Scoring.swift */,
 				27E92BA06B23A6AB48299938 /* WhoopStore+SleepDerivation.swift */,
+				0044E48BFF92D2B5C6FB881C /* WhoopStore+SplitNights.swift */,
 				A0352BAE579BE65AAAD20ADF /* WhoopStore+SQL.swift */,
 				2574A14B97BBA04F4FB13BC5 /* WhoopStore+Steps.swift */,
 				037B5AF8F4FC72747DC67C14 /* WhoopStore+Strain.swift */,
@@ -868,6 +871,7 @@
 				65BA9F87BAC430789FE0003E /* WhoopStore+Samples.swift in Sources */,
 				E7E75A21FD591B37AB3AFF57 /* WhoopStore+Scoring.swift in Sources */,
 				4B2384FD7F24791617B41B1A /* WhoopStore+SleepDerivation.swift in Sources */,
+				34CA60F132F8002B93D1B53D /* WhoopStore+SplitNights.swift in Sources */,
 				626B313C096D9BABC357B977 /* WhoopStore+Steps.swift in Sources */,
 				DAA2043CCCF682690DC835C1 /* WhoopStore+Strain.swift in Sources */,
 				8A778801A5D343981C4907DA /* WhoopStore.swift in Sources */,

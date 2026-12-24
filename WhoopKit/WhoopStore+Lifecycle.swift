@@ -76,7 +76,8 @@ extension WhoopStore {
             importBundledOfficialMetrics()
             let rescoredSleep = backfillLocalSleepScoresIfNeeded()
             rebuildWakeAnchoredStepDaysIfNeeded()
-            rebuildRecoveryMetricsIfNeeded(force: rescoredSleep)
+            let recoveredSleep = publishMissedSplitNightsIfNeeded()
+            rebuildRecoveryMetricsIfNeeded(force: rescoredSleep || recoveredSleep)
             deriveAllMissingRespiratoryRates()
         }
         if runBackgroundDecoding {
