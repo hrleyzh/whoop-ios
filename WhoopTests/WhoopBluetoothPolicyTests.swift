@@ -127,12 +127,8 @@ final class WhoopBluetoothPolicyTests: XCTestCase {
             calendar.date(from: DateComponents(year: 2026, month: 10, day: 14, hour: 7, minute: 30)))
 
         XCTAssertEqual(alarm.nextFire(after: now, calendar: calendar), tomorrow)
-        XCTAssertEqual(
-            alarm.command(after: now, calendar: calendar),
-            .setAlarm(unix: UInt32(tomorrow.timeIntervalSince1970))
-        )
         XCTAssertFalse(WhoopAlarm.default.isEnabled)
-        XCTAssertNil(WhoopAlarm.default.command(after: now, calendar: calendar))
+        XCTAssertNil(WhoopAlarm.default.nextFire(after: now, calendar: calendar))
     }
 
     func testStrapAlarmLaunchArgument() {
