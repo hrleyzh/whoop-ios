@@ -80,6 +80,7 @@ final class WhoopCollector: NSObject {
             self?.scheduleHistoricalSync(after: .seconds(1.5))
         }
     )
+    @ObservationIgnored private lazy var wake = WhoopStrapWake(send: { [weak self] in self?.sendCommand($0) })
     @ObservationIgnored private lazy var nudges = WhoopStillnessNudges(send: { [weak self] in self?.sendCommand($0) })
     private let whoop5Service = CBUUID(string: "FD4B0001-CCE1-4033-93CE-002D5875F58A")
     private let heartRateService = CBUUID(string: "180D")
@@ -257,16 +258,14 @@ final class WhoopCollector: NSObject {
             return
         }
         nudges.persisted(summary)
+        wake.persisted(summary)
         if let sampleAt = summary.latestHistoricalSampleAt {
             historicalRecovery.observeProgress(at: sampleAt)
             WhoopNotificationManager.shared.observePersistedSample(at: sampleAt)
             historicalSync.observe(sampleAt: sampleAt, receivedAt: .now)
         }
         for event in summary.metadataEvents {
-            let metadata = WhoopHistoricalMetadata(
-                type: event.type,
-                chunkEndData: event.chunkEndData
-            )
+            let metadata = WhoopHistoricalMetadata(type: event.type, chunkEndData: event.chunkEndData)
             if metadata.shouldForcePresentation(historicalSyncActive: historicalSync.isActive) {
                 record(event.diagnostic)
             }
@@ -312,13 +311,14 @@ final class WhoopCollector: NSObject {
             worn: lastObservedWristState != false
                 && lastHeartRateReceivedAt.map({ (0..<60).contains(Date().timeIntervalSince($0)) }) == true,
             sleeping: isSleeping)
+        wake.historyCompleted()
         historicalSync.reset()
         lastAcknowledgedHistoricalEndData = nil
         lastHistoricalAcknowledgementAt = nil
         historicalWatchdogTask?.cancel()
         historicalWatchdogTask = nil
         refreshSleepSnapshot(force: true, allowAutomaticFinalization: true)
-        scheduleHistoricalSync(after: deviceClock.historyRefreshDelay)
+        scheduleHistoricalSync(after: wake.refreshDelay(deviceClock.historyRefreshDelay))
     }
 
     func startScan() {
@@ -475,7 +475,7 @@ final class WhoopCollector: NSObject {
         }
         motionCapture.connected(peripheral.identifier)
         armRealtimeHeartRate()
-        WhoopStrapAlarm.sync(send: sendCommand, record: record)
+        wake.arm()
         scheduleHistoricalSync(after: .seconds(1.5))
     }
 
@@ -486,7 +486,7 @@ final class WhoopCollector: NSObject {
         // Score the night from stored history now; the offload refines it.
         refreshSleepSnapshot(force: true, includeProvisional: true)
         guard isConnected else { return }
-        WhoopStrapAlarm.sync(send: sendCommand, record: record)
+        wake.arm()
         if let peripheral { motionCapture.resumeCleanup(on: peripheral.identifier) }
         beginHistoricalSync()
     }

@@ -47,18 +47,3 @@ enum WhoopDeviceInfo {
         UserDefaults.standard.set(version, forKey: WhoopCollectorKeys.firmwareVersionKey)
     }
 }
-
-/// Keeps the strap's one-shot wake alarm armed. Off by default with no UI;
-/// while off nothing is sent, so an alarm set elsewhere is left alone.
-enum WhoopStrapAlarm {
-    /// Re-arms the next occurrence on each bond and refresh (the strap clears it after firing).
-    static func sync(
-        now: Date = .now,
-        send: (WhoopCommand) -> UInt8?,
-        record: (String) -> Void
-    ) {
-        let alarm = WhoopAlarmStore.load()
-        guard let command = alarm.command(after: now), send(command) != nil else { return }
-        record(String(format: "Armed strap alarm for %02d:%02d", alarm.hour, alarm.minute))
-    }
-}
