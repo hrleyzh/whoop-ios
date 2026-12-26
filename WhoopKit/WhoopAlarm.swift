@@ -32,12 +32,6 @@ struct WhoopAlarm: Codable, Equatable {
             matchingPolicy: .nextTime
         )
     }
-
-    /// The command that keeps the strap in step, or nil while the alarm is off.
-    func command(after now: Date, calendar: Calendar = .current) -> WhoopCommand? {
-        guard let fire = nextFire(after: now, calendar: calendar) else { return nil }
-        return .setAlarm(unix: UInt32(fire.timeIntervalSince1970))
-    }
 }
 
 enum WhoopAlarmStore {
