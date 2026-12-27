@@ -103,6 +103,25 @@ def _pull_chunk(device: str, root: Path, key: str, entry: dict[str, Any]) -> boo
     return True
 
 
+def stored_state(root: Path, key: str) -> dict[str, int]:
+    """Version and row count of the chunk actually on disk.
+
+    The app can rewrite a chunk after its manifest was copied, so the pulled file
+    may be newer than that manifest. Restore counts must describe the file.
+    """
+    with tempfile.NamedTemporaryFile(suffix=".sqlite3") as unpacked:
+        with gzip.open(_compressed(root, key)) as packed:
+            shutil.copyfileobj(packed, unpacked)
+        unpacked.flush()
+        database = sqlite3.connect(unpacked.name)
+        try:
+            version = database.execute("SELECT version FROM chunk_meta").fetchone()[0]
+            rows = database.execute("SELECT COUNT(*) FROM rows").fetchone()[0]
+        finally:
+            database.close()
+    return {"version": version, "rows": rows}
+
+
 def changed_chunks(remote: dict[str, Any], local: dict[str, Any] | None, root: Path) -> list[str]:
     """Chunks whose version differs from the last pulled manifest, newest first."""
     old = (local or {}).get("chunks", {})
@@ -128,7 +147,7 @@ def pull(device: str, root: Path) -> dict[str, Any]:
     merged["chunks"] = dict((local or {}).get("chunks", {}))
     for key in changed_chunks(remote, local, root):
         if _pull_chunk(device, root, key, remote["chunks"][key]):
-            merged["chunks"][key] = remote["chunks"][key]
+            merged["chunks"][key] = {**remote["chunks"][key], **stored_state(root, key)}
             pulled.append(key)
         else:
             failed.append(key)

@@ -12,10 +12,12 @@ from phone_chunk_backup import changed_chunks, compact, pull, restore
 SCHEMA = "CREATE TABLE t (id TEXT PRIMARY KEY, value INTEGER)"
 
 
-def _chunk(path: Path, rows: list[tuple[int, str, int]]) -> None:
+def _chunk(path: Path, rows: list[tuple[int, str, int]], version: int = 1) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     database = sqlite3.connect(path)
     database.execute("CREATE TABLE rows (_rowid INTEGER, id TEXT, value INTEGER)")
+    database.execute("CREATE TABLE chunk_meta (version INTEGER)")
+    database.execute("INSERT INTO chunk_meta VALUES (?)", (version,))
     database.executemany("INSERT INTO rows VALUES (?, ?, ?)", rows)
     database.commit()
     database.close()
@@ -83,6 +85,29 @@ def test_pull_accepts_both_encodings_and_keeps_only_gzip(
     database = sqlite3.connect(output)
     assert database.execute("SELECT id FROM t ORDER BY rowid").fetchall() == [("a",), ("b",)]
     database.close()
+
+
+def test_chunk_rewritten_during_a_pull_still_restores(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    phone, root = tmp_path / "phone", tmp_path / "mac"
+    _chunk(phone / "t/0.sqlite3", [(1, "a", 1), (2, "b", 2)], version=2)
+    compact(phone, "t/0")
+    # The manifest was copied just before the app added the second row.
+    manifest = {
+        "tables": {"t": SCHEMA},
+        "chunks": {"t/0": {"version": 1, "rows": 1, "encoding": "gzip"}},
+    }
+    (phone / "manifest.json").write_text(json.dumps(manifest))
+
+    def copy(_device: str, remote: str, destination: Path) -> bool:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes((phone / remote).read_bytes())
+        return True
+
+    monkeypatch.setattr(phone_chunk_backup, "_copy", copy)
+    assert pull("device", root)["pulled"] == 1
+    assert restore(root, tmp_path / "restored.sqlite3") == {"t": 2}
 
 
 def test_damaged_gzip_is_not_accepted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
