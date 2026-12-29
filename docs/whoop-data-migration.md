@@ -663,7 +663,11 @@ state file.
   mechanics without a schema/identity change. Its full-offphone path creates
   coherent pre/post restore points and checks preserved evidence.
 - `migration` covers schema SQL/versioning, app identity, signing,
-  entitlements, and unclassified changes. Routine generated-project and build
+  entitlements, and unclassified changes. The sole additive exception is the
+  local morning group alongside the unchanged primary keychain group. The
+  installer checks the exact source groups and verifies both signed groups,
+  app identifier and destination before using the app. Schema and rewrite
+  checks still apply. Routine generated-project and build
   version churn alone does not require migration protection.
   It supports Wi-Fi and USB with coherent compact pre/post snapshots plus exact
   raw evidence-row comparison. Free iPhone storage must be measurable through
