@@ -258,7 +258,7 @@ final class WhoopCollector: NSObject {
             return
         }
         nudges.persisted(summary)
-        wake.persisted(summary)
+        wake.persisted(summary, worn: lastObservedWristState != false)
         if let sampleAt = summary.latestHistoricalSampleAt {
             historicalRecovery.observeProgress(at: sampleAt)
             WhoopNotificationManager.shared.observePersistedSample(at: sampleAt)

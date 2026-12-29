@@ -35,6 +35,7 @@ targets:
         CFBundleDisplayName: WHOOP
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        MorningAccessGroup: "$(AppIdentifierPrefix)local.morning-status"
         WHOOPSourceCommit: "$(WHOOP_SOURCE_COMMIT)"
         NSBluetoothAlwaysUsageDescription: Establish a local encrypted link to your WHOOP strap and read live measurements.
         UIBackgroundModes:
@@ -50,6 +51,7 @@ targets:
         PRODUCT_MODULE_NAME: Whoop
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_ENTITLEMENTS: Config/Whoop.entitlements
     scheme:
       testTargets:
         - WhoopTests

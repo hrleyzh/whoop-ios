@@ -6,6 +6,7 @@ struct WhoopStillnessSample: Sendable {
     let receivedAt: TimeInterval
     let acceleration: Double
     let sleepState: Int
+    var heartRate = 0
 }
 
 /// Runs on sensor time; a decision separately requires fresh receipt-time

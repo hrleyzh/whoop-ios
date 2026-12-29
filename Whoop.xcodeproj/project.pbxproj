@@ -31,6 +31,7 @@
 		1E2A9CA3F65674A44317C9F6 /* WhoopBatteryGATT.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64E7FDE419FC92AFA2A6D9A5 /* WhoopBatteryGATT.swift */; };
 		1ECD9EE4846D392C7DEBCCD9 /* WhoopPrivateModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C655EB99E8DDFFD4A752C73 /* WhoopPrivateModelTests.swift */; };
 		1F7D6F8EC7355C4D5949CB82 /* WhoopDiagnosticsReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33082B14EF05F21FB4CE7491 /* WhoopDiagnosticsReader.swift */; };
+		1FB6D9AA415E5CB5BCD6B385 /* MorningActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2BF946D6117A13E91C02CA48 /* MorningActivity.swift */; };
 		20D4B3852F8A1C9FF3546D26 /* WhoopChunkBackupTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB7BE0AEF6E11B09BA664851 /* WhoopChunkBackupTests.swift */; };
 		2181118844C1E6320913DD91 /* WhoopStorageTelemetryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F32B498DE2243D3DA630F53C /* WhoopStorageTelemetryTests.swift */; };
 		21F492780AF67C571FF8F1C7 /* WhoopTransportPipelineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CDD1B0857F4AE78E2C12197 /* WhoopTransportPipelineTests.swift */; };
@@ -45,6 +46,7 @@
 		2DA5A7D63E4D4D70B07C87A8 /* MetricValue.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78CD24782068746F29FD7B6F /* MetricValue.swift */; };
 		2EA611F55BEF6F809FC3C6C0 /* WhoopSleepDiagnosticsBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = C165A98B62EE4209E32AD60C /* WhoopSleepDiagnosticsBuilder.swift */; };
 		2F2CB1F7BED132EA6BC440AC /* WhoopReliabilityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAB9D3941F5FFD1334BEAE1B /* WhoopReliabilityTests.swift */; };
+		328C409C49EAD30FA79D7CFD /* MorningActivityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D638438F365D5C4C942F5F60 /* MorningActivityTests.swift */; };
 		34CA60F132F8002B93D1B53D /* WhoopStore+SplitNights.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0044E48BFF92D2B5C6FB881C /* WhoopStore+SplitNights.swift */; };
 		3761C19C10CAEFB639597281 /* WhoopQuietUpPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A1C36E4BFADD0A1CEB95895 /* WhoopQuietUpPolicy.swift */; };
 		3796E9CEF633502664496647 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9146F4B7DFC3DBF290107B22 /* Theme.swift */; };
@@ -120,6 +122,7 @@
 		AC5CD26DFC69F898FE637FAF /* WhoopStillnessNudges.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0168ED1DE822741F86F99E8C /* WhoopStillnessNudges.swift */; };
 		AD144E47BAAC12A81030B923 /* WhoopProvisionalSleepModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40106D611576119B8EEB3E47 /* WhoopProvisionalSleepModel.swift */; };
 		AD54789CA228DDD263DF4016 /* WhoopRuntimeDiagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00FEA2BA6119CC2812C7F013 /* WhoopRuntimeDiagnostics.swift */; };
+		AD9E2C37AE7AD45B223846BD /* MorningStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = B94E9EDA41335FF020F01B3F /* MorningStatus.swift */; };
 		AF8308C0496CF2D5B1F96BE9 /* WhoopMotionCaptureControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12A702D594011E79FB3A5CC0 /* WhoopMotionCaptureControllerTests.swift */; };
 		AFF95BDFF93E970D622BC58F /* DashboardDatabaseReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 661E678BA53A3AFC083130D7 /* DashboardDatabaseReader.swift */; };
 		B18AA128BEA741589A5916F6 /* StrainEngineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0BE603D33A21C707B591066 /* StrainEngineTests.swift */; };
@@ -217,6 +220,7 @@
 		27E92BA06B23A6AB48299938 /* WhoopStore+SleepDerivation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "WhoopStore+SleepDerivation.swift"; sourceTree = "<group>"; };
 		2A1C36E4BFADD0A1CEB95895 /* WhoopQuietUpPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhoopQuietUpPolicy.swift; sourceTree = "<group>"; };
 		2B8544DFF4EF29205CFAB806 /* WhoopTestFrameFactory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhoopTestFrameFactory.swift; sourceTree = "<group>"; };
+		2BF946D6117A13E91C02CA48 /* MorningActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MorningActivity.swift; sourceTree = "<group>"; };
 		2C48134778E7FBF9E28B0B23 /* WhoopMotionProtocolTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhoopMotionProtocolTests.swift; sourceTree = "<group>"; };
 		2D258419985FBB62EFF55D0E /* WhoopStore+Respiratory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "WhoopStore+Respiratory.swift"; sourceTree = "<group>"; };
 		2E047CEA37EED2D4276C2DBD /* WhoopStore+Lifecycle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "WhoopStore+Lifecycle.swift"; sourceTree = "<group>"; };
@@ -321,6 +325,7 @@
 		B6880124F192254FF5D730F9 /* WhoopStrainProjectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhoopStrainProjectionTests.swift; sourceTree = "<group>"; };
 		B7BDB2A1910881C173252616 /* WhoopUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = WhoopUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		B7FC03A33FC8D2FB5A5A48E4 /* WhoopCollector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhoopCollector.swift; sourceTree = "<group>"; };
+		B94E9EDA41335FF020F01B3F /* MorningStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MorningStatus.swift; sourceTree = "<group>"; };
 		B99C3B9E6426D3971938E931 /* WhoopBackfillPlannerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhoopBackfillPlannerTests.swift; sourceTree = "<group>"; };
 		B9D2E56F2FE0B4928FCB5AAD /* WhoopTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = WhoopTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		BDB02B6E14BB535E1C73F894 /* DashboardComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardComponents.swift; sourceTree = "<group>"; };
@@ -337,6 +342,7 @@
 		CF8E1FB09FFD8585F56CF5C0 /* WhoopMotionCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhoopMotionCapture.swift; sourceTree = "<group>"; };
 		D01738376DB5909558C573CA /* WhoopStrapWake.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhoopStrapWake.swift; sourceTree = "<group>"; };
 		D504408759B7C438B48A5515 /* WhoopStore+FrameProvenance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "WhoopStore+FrameProvenance.swift"; sourceTree = "<group>"; };
+		D638438F365D5C4C942F5F60 /* MorningActivityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MorningActivityTests.swift; sourceTree = "<group>"; };
 		D86022EDDB69EE3B5C162B43 /* WhoopStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhoopStore.swift; sourceTree = "<group>"; };
 		DADB6409BDD45ECF687DF6CF /* ModelFeatureGoldenVectorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelFeatureGoldenVectorTests.swift; sourceTree = "<group>"; };
 		E0BE603D33A21C707B591066 /* StrainEngineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StrainEngineTests.swift; sourceTree = "<group>"; };
@@ -386,6 +392,8 @@
 				661E678BA53A3AFC083130D7 /* DashboardDatabaseReader.swift */,
 				51F2F03598573556C28EAD86 /* DashboardRepository.swift */,
 				6CE97E7D3430FA94F3385315 /* LocalStrainRepository.swift */,
+				2BF946D6117A13E91C02CA48 /* MorningActivity.swift */,
+				B94E9EDA41335FF020F01B3F /* MorningStatus.swift */,
 				C35BAF439E3C4D12E974672B /* RecordedTimeZone.swift */,
 				A9325435ADEEA3A415E84E3F /* SQLiteDatabase.swift */,
 				32514F08496440CA42DAFB1F /* SQLiteRead.swift */,
@@ -550,6 +558,7 @@
 				75424328D6B666DAFB57150C /* HealthHistoryModelTests.swift */,
 				FFF44CA4F4C6A32B2524D5DB /* JankTelemetryTests.swift */,
 				340C5D340A902C8B669ADAD9 /* LocalStrainRepositoryTests.swift */,
+				D638438F365D5C4C942F5F60 /* MorningActivityTests.swift */,
 				E0BE603D33A21C707B591066 /* StrainEngineTests.swift */,
 				3C850AE4D9E6492BF95C0630 /* StrainTimeZoneTests.swift */,
 				071F64AF8E1A7A70FAE3439D /* WhoopBackendReadTests.swift */,
@@ -797,6 +806,8 @@
 				3F754723A0EF893F93B5311E /* LocalStrainRepository.swift in Sources */,
 				17817EF0F2538B0CEC79D474 /* MetricCard.swift in Sources */,
 				2DA5A7D63E4D4D70B07C87A8 /* MetricValue.swift in Sources */,
+				1FB6D9AA415E5CB5BCD6B385 /* MorningActivity.swift in Sources */,
+				AD9E2C37AE7AD45B223846BD /* MorningStatus.swift in Sources */,
 				775B9A493EC5D417F6EEA070 /* RecordedTimeZone.swift in Sources */,
 				C5BA562D0034E5CD22386C8F /* RootView.swift in Sources */,
 				EBBEDB84634E92539B7A2B28 /* SQLiteDatabase.swift in Sources */,
@@ -909,6 +920,7 @@
 				6850CF72B0BD031A961849C9 /* HealthHistoryModelTests.swift in Sources */,
 				E641EFF7333F95B34C212C8D /* JankTelemetryTests.swift in Sources */,
 				D95FA617EB55E1C797E752E5 /* LocalStrainRepositoryTests.swift in Sources */,
+				328C409C49EAD30FA79D7CFD /* MorningActivityTests.swift in Sources */,
 				B18AA128BEA741589A5916F6 /* StrainEngineTests.swift in Sources */,
 				A9893940E6370FB256C9E804 /* StrainTimeZoneTests.swift in Sources */,
 				10D4EBFD31A9C6AC15B770B3 /* WhoopBackendReadTests.swift in Sources */,
@@ -976,6 +988,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Config/Whoop.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
 				INFOPLIST_FILE = WhoopApp/Info.plist;
@@ -1230,6 +1243,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Config/Whoop.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
 				INFOPLIST_FILE = WhoopApp/Info.plist;

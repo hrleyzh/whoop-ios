@@ -12,7 +12,8 @@ extension WhoopStillnessSample {
         return Self(
             timestamp: historical.sampleAt.timeIntervalSince1970,
             receivedAt: envelope.deliveredAt.timeIntervalSince1970,
-            acceleration: Double(Float(bitPattern: bits)), sleepState: historical.sleepState.rawValue)
+            acceleration: Double(Float(bitPattern: bits)), sleepState: historical.sleepState.rawValue,
+            heartRate: historical.heartRate)
     }
 }
 
