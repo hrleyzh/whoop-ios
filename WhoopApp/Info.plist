@@ -20,6 +20,8 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>MorningAccessGroup</key>
+	<string>$(AppIdentifierPrefix)local.morning-status</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Establish a local encrypted link to your WHOOP strap and read live measurements.</string>
 	<key>UIApplicationSceneManifest</key>

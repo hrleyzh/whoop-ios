@@ -569,6 +569,20 @@ def validate_staged_app(
     if expected_build is not None and build != expected_build:
         raise ShippingError("The built app does not have the commit-bound build number.")
     runner.run(["codesign", "--verify", "--deep", "--strict", "--verbose=2", str(app_path)])
+    prefix = doctor_result.development_team + "."
+    activity_group = prefix + "local.morning-status"
+    signed = runner.run(["codesign", "-d", "--entitlements", ":-", str(app_path)])
+    groups = object_dict(
+        cast(object, plistlib.loads(signed.stdout.encode())), "signed entitlements"
+    )
+    if (
+        groups.get("application-identifier") != prefix + BUNDLE_IDENTIFIER
+        or groups.get("keychain-access-groups") != [prefix + BUNDLE_IDENTIFIER, activity_group]
+        or info.get("MorningAccessGroup") != activity_group
+    ):
+        raise ShippingError(
+            "The signed app must retain its primary group and local activity group."
+        )
     embedded_profile = app_path / "embedded.mobileprovision"
     completed = subprocess.run(
         ["security", "cms", "-D", "-i", str(embedded_profile)],

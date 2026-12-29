@@ -179,4 +179,20 @@ git commit -qm routine_build_revision
 routine_build_commit=$(git rev-parse HEAD)
 assert_mode routine --base "$routine_base" --head "$routine_build_commit"
 
+mkdir -p Config
+cp "$repo_root/Config/Whoop.entitlements" Config/
+printf '        CODE_SIGN_ENTITLEMENTS: Config/Whoop.entitlements\n' >> project.yml
+git add Config project.yml
+git commit -qm secondary_group
+group_commit=$(git rev-parse HEAD)
+assert_mode routine --base "$routine_build_commit" --head "$group_commit"
+sed -i '' 's/local.morning-status/other/' Config/Whoop.entitlements
+git commit -qam changed_group
+assert_mode migration --base "$group_commit" --head HEAD
+assert_mode migration --base "$routine_build_commit" --head HEAD
+git checkout -q "$group_commit" -- Config/Whoop.entitlements
+printf '        DEVELOPMENT_TEAM: changed\n' >> project.yml
+git commit -qam changed_identity
+assert_mode migration --base "$routine_build_commit" --head HEAD
+
 echo "Phone install policy tests passed."

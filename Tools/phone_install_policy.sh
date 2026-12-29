@@ -86,7 +86,7 @@ if [ -z "$changed_files" ]; then
 fi
 
 production_files=$(printf '%s\n' "$changed_files" | awk '
-  /^WhoopApp\// || /^WhoopKit\// || /^project\.yml$/ || /^Whoop\.xcodeproj\// { print }
+  /\.entitlements$/ || /^WhoopApp\// || /^WhoopKit\// || /^project\.yml$/ || /^Whoop\.xcodeproj\// { print }
 ')
 
 if [ -z "$production_files" ]; then
@@ -110,7 +110,23 @@ non_presentation_files=$(printf '%s\n' "$production_files" | awk '
 
 # Generated project churn follows source additions and is verified separately.
 # Escalate only source-of-truth build settings or explicit data-format mechanics.
-if printf '%s\n' "$production_files" | grep -Eq '\.entitlements$'; then
+# An added secondary group leaves the app identifier, primary group and
+# storage unchanged. Validate the compiled groups again before installation.
+allowed_setting=""
+entitlements=$(printf '%s\n' "$production_files" | grep -E '\.entitlements$' || true)
+group_setting='+        CODE_SIGN_ENTITLEMENTS: Config/Whoop.entitlements'
+# Compare the literal Xcode placeholders, without shell expansion.
+# shellcheck disable=SC2016
+if [ "$entitlements" = Config/Whoop.entitlements ] &&
+   ! git cat-file -e "$base_commit:$entitlements" 2>/dev/null &&
+   git diff -U0 "$base_commit..$head_commit" -- project.yml | grep -Fxq "$group_setting" &&
+   git show "$head_commit:$entitlements" | python3 -c '
+import plistlib, sys
+groups = ["$(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)", "$(AppIdentifierPrefix)local.morning-status"]
+sys.exit(plistlib.loads(sys.stdin.buffer.read()) != {"keychain-access-groups": groups})
+'; then
+  allowed_setting=$group_setting
+elif [ -n "$entitlements" ]; then
   printf 'mode=migration\nbase=%s\nhead=%s\nreason=build identity, signing, capability, or entitlement contract changed\nfiles=%s\n' \
     "$base_commit" "$head_commit" "$(printf '%s' "$production_files" | tr '\n' ',')"
   exit 0
@@ -144,7 +160,7 @@ fi
 # and ships routinely; the progressive chunk backup covers it. Escalate only
 # destructive or identity changes.
 if git diff -U0 "$base_commit..$head_commit" -- WhoopApp WhoopKit project.yml | \
-  grep -E '^\+' | grep -Ev '^\+\+\+' | grep -Eiv 'CREATE[[:space:]]+TABLE[[:space:]]+IF[[:space:]]+NOT[[:space:]]+EXISTS' | \
+  grep -E '^\+' | grep -Ev '^\+\+\+' | grep -Fvx "$allowed_setting" | grep -Eiv 'CREATE[[:space:]]+TABLE[[:space:]]+IF[[:space:]]+NOT[[:space:]]+EXISTS' | \
   grep -Eiq 'PRAGMA[[:space:]]+user_version[[:space:]]*=|CREATE[[:space:]]+TABLE[[:space:]]+[A-Za-z_"]+[[:space:]]*\(|ALTER[[:space:]]+TABLE|DROP[[:space:]]+TABLE|PRODUCT_BUNDLE_IDENTIFIER|DEVELOPMENT_TEAM|CODE_SIGN|\.entitlements'; then
   printf 'mode=migration\nbase=%s\nhead=%s\nreason=schema, identity, signing, or entitlement mechanics changed\nfiles=%s\n' \
     "$base_commit" "$head_commit" "$(printf '%s' "$production_files" | tr '\n' ',')"

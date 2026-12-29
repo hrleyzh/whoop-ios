@@ -52,6 +52,7 @@ final class WhoopStrapWake {
     private let clock: () -> Date
     private var policy: WhoopWakePolicy
     private var armed: Date?
+    private let activity: MorningStatus
 
     init(
         send: @escaping (WhoopCommand) -> UInt8?, defaults: UserDefaults = .standard,
@@ -60,6 +61,7 @@ final class WhoopStrapWake {
         self.send = send
         self.defaults = defaults
         self.clock = clock
+        activity = MorningStatus(defaults: defaults)
         policy =
             defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode(WhoopWakePolicy.self, from: $0) }
             ?? WhoopWakePolicy()
@@ -83,7 +85,8 @@ final class WhoopStrapWake {
         WhoopRuntimeDiagnostics.shared.recordEvent("strap wake sent for \(fire.formatted(.iso8601))", at: now)
     }
 
-    func persisted(_ summary: WhoopTransportBatchSummary) {
+    func persisted(_ summary: WhoopTransportBatchSummary, worn: Bool) {
+        activity.ingest(summary, worn: worn, now: clock())
         guard !summary.stillnessSamples.isEmpty else { return }
         for sample in summary.stillnessSamples { observe(sample) }
         defaults.set(try? JSONEncoder().encode(policy), forKey: Self.key)
@@ -108,8 +111,9 @@ final class WhoopStrapWake {
     /// Stored history is the only sleep signal, so read it every minute inside the window.
     func refreshDelay(_ usual: Duration) -> Duration {
         let now = clock()
-        guard let fire = nextFire(now) else { return usual }
+        let delay = activity.refresh(usual, now: now)
+        guard let fire = nextFire(now) else { return delay }
         let untilWindow = fire.timeIntervalSince(now) - WhoopWakePolicy.window
-        return min(usual, untilWindow > 60 ? .seconds(untilWindow) : .seconds(60))
+        return min(delay, untilWindow > 60 ? .seconds(untilWindow) : .seconds(60))
     }
 }
