@@ -8,9 +8,10 @@ import Foundation
 /// Excluding them cut up to 108 minutes from a night the wearer slept through.
 ///
 /// Such a stretch counts as sleep only when it still looks like sleep. Any
-/// explicit awake sample, missing step evidence, raised heart rate, or a
-/// walking burst keeps it excluded. The evidence gates stay on explicit sleep,
-/// so bridged time never makes an otherwise unscorable night publishable.
+/// explicit awake sample, missing step evidence, raised heart rate, a walking
+/// burst, or a break long enough to split the night keeps it excluded. The
+/// evidence gates stay on explicit sleep, so bridged time never makes an
+/// otherwise unscorable night publishable.
 enum WhoopQuietUpPolicy {
     static let maximumHeartRateRise = 5.0
     static let stepBurstWindow: TimeInterval = 5 * 60
@@ -55,7 +56,9 @@ enum WhoopQuietUpPolicy {
         after: WhoopStore.HistoricalRow,
         baseline: Double
     ) -> Bool {
-        guard stretch.allSatisfy({ $0.sleepState == .up }),
+        // Lying still through the break of a split night looks quiet, but is not sleep.
+        guard after.timestamp - before.timestamp <= WhoopAutomaticSleepPolicy.middleOfNightReopenWindow,
+            stretch.allSatisfy({ $0.sleepState == .up }),
             let heartRate = medianHeartRate(stretch), heartRate <= baseline + maximumHeartRateRise
         else { return false }
         let bounded = [before] + stretch + [after]

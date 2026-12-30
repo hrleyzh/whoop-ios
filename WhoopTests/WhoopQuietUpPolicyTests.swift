@@ -115,6 +115,16 @@ extension WhoopSleepStateTests {
         XCTAssertEqual(WhoopQuietUpPolicy.bridgedSleepSeconds(session: night, cadence: 30), 0)
     }
 
+    func testQuietBreakOfASplitNightIsNotSleep() {
+        // The December 23 shape: still and quiet for 214 minutes between two sleeps.
+        let night =
+            run(from: 0, minutes: 168, state: 2)
+            + run(from: 168 * 60, minutes: 214, state: 3)
+            + run(from: 382 * 60, minutes: 81, state: 2)
+
+        XCTAssertEqual(WhoopQuietUpPolicy.bridgedSleepSeconds(session: night, cadence: 30), 0)
+    }
+
     func testStepCounterWrapIsNotABurst() {
         let rows = run(from: 0, minutes: 10, state: 3, steps: 65_530, stepsPerSample: 1)
 
