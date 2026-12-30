@@ -199,6 +199,12 @@ extension WhoopStore {
         var durationMinutes: Double { (sleepSeconds + bridgedSleepSeconds) / 60.0 }
         var dateKey: String { DayKey.string(from: endedAt, timeZone: .autoupdatingCurrent) }
         var secondsSinceLastAsleep: Double { latest.timestamp - lastSleep.timestamp }
+        /// Joined around a break longer than an ordinary night may contain.
+        var isSplitNight: Bool {
+            zip(asleepRows, asleepRows.dropFirst()).contains {
+                $1.timestamp - $0.timestamp > WhoopAutomaticSleepPolicy.middleOfNightReopenWindow
+            }
+        }
 
         /// Evidence gates decide whether the night can be honestly scored at all.
         var meetsEvidenceGates: Bool {

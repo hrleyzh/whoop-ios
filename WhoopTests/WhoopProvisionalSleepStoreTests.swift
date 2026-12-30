@@ -135,10 +135,13 @@ extension WhoopSleepStateTests {
 
     /// Asleep 00:46–03:34 and 07:08–08:28 local, then awake: neither part
     /// reaches three hours alone.
-    private func splitNight(_ fixture: ProvisionalFixture, awakeUntil end: Date) async throws {
+    private func splitNight(
+        _ fixture: ProvisionalFixture, awakeUntil end: Date, breakState: UInt8 = 0
+    ) async throws {
         let session = try await beginOffload(store: fixture.store, peripheral: fixture.peripheral)
         try await appendMinutes(fixture, session: session, from: try local(0, 46), through: try local(3, 34), state: 2)
-        try await appendMinutes(fixture, session: session, from: try local(3, 35), through: try local(7, 7), state: 0)
+        try await appendMinutes(
+            fixture, session: session, from: try local(3, 35), through: try local(7, 7), state: breakState)
         try await appendMinutes(fixture, session: session, from: try local(7, 8), through: try local(8, 28), state: 2)
         try await appendMinutes(fixture, session: session, from: try local(8, 29), through: end, state: 0)
         _ = try await append(
@@ -169,6 +172,29 @@ extension WhoopSleepStateTests {
         XCTAssertTrue(store.queue.sync { store.publishMissedSplitNightsIfNeeded(now: later) })
         XCTAssertEqual(storedNightCount(fixture), 1)
         XCTAssertFalse(store.queue.sync { store.publishMissedSplitNightsIfNeeded(now: later) })
+        XCTAssertEqual(storedNightCount(fixture), 1)
+    }
+
+    func testStoredSplitNightLosesItsQuietBreakOnce() async throws {
+        let fixture = provisionalFixture()
+        try await splitNight(fixture, awakeUntil: try local(14), breakState: 3)
+        let later = try local(12, day: 20)
+        let store = fixture.store
+        XCTAssertTrue(store.queue.sync { store.publishMissedSplitNightsIfNeeded(now: later) })
+
+        // As the first pass left it: the break counted, the marker already set.
+        store.queue.sync {
+            XCTAssertTrue(store.execute("UPDATE daily_health_metric SET sleep_duration_minutes = 462"))
+            XCTAssertTrue(
+                store.execute(
+                    "UPDATE whoop_store_metadata SET value = '1' WHERE key = '\(WhoopStore.missedSplitNightKey)'"))
+        }
+        XCTAssertTrue(store.queue.sync { store.publishMissedSplitNightsIfNeeded(now: later) })
+        XCTAssertFalse(store.queue.sync { store.publishMissedSplitNightsIfNeeded(now: later) })
+
+        let history = try await dashboardSnapshot(store: store)
+        let night = try XCTUnwrap(history.healthRecords.first { $0.dateKey == "2027-01-15" })
+        XCTAssertEqual(try XCTUnwrap(night.sleepDurationMinutes), 248, accuracy: 2)
         XCTAssertEqual(storedNightCount(fixture), 1)
     }
 

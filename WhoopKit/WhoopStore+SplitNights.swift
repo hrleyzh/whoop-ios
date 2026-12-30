@@ -1,19 +1,22 @@
 import Foundation
 import SQLite3
 
-/// Nights left blank before a long break could join their two parts.
+/// Nights left blank, or stored with their long break counted as sleep.
 extension WhoopStore {
     static let missedSplitNightKey = "missed-split-nights"
+    /// 2: nights the first pass stored with a quiet break counted as sleep.
+    static let missedSplitNightVersion = "2"
     static let missedSplitNightWindow: TimeInterval = 21 * 24 * 60 * 60
 
-    /// Runs once. Adds only days that have no night at all, from samples already
-    /// on the phone; stored nights are never touched. The newest sleep is left to
-    /// live analysis, which may still see it continue.
+    /// Runs once per version, from samples already on the phone. Adds days that
+    /// have no night and rewrites split nights; other stored nights are never
+    /// touched. The newest sleep is left to live analysis, which may still see it
+    /// continue.
     @discardableResult
     func publishMissedSplitNightsIfNeeded(now: Date = .now) -> Bool {
         guard let database,
             let marker = try? metadataValue(database: database, key: Self.missedSplitNightKey),
-            marker == .noRow,
+            marker != .value(Self.missedSplitNightVersion),
             completedOffloadCoversLatestHistory(database: database),
             let rows = try? recentHistoricalRows(now: now, window: Self.missedSplitNightWindow),
             let latest = rows.last
@@ -25,7 +28,8 @@ extension WhoopStore {
         guard execute("BEGIN IMMEDIATE") else { return false }
         do {
             var published = false
-            for candidate in settled where try !hasNight(on: candidate.dateKey, database: database) {
+            for candidate in settled
+            where try candidate.isSplitNight || !hasNight(on: candidate.dateKey, database: database) {
                 let record = try derivedRecord(for: candidate, now: now)
                 guard record.hasCompletePrimarySleepMetrics else { continue }
                 guard upsertLocalDailyHealthRecord(record, database: database) else {
@@ -34,7 +38,9 @@ extension WhoopStore {
                 }
                 published = true
             }
-            guard setMetadataValue(database: database, key: Self.missedSplitNightKey, value: "1"),
+            guard
+                setMetadataValue(
+                    database: database, key: Self.missedSplitNightKey, value: Self.missedSplitNightVersion),
                 execute("COMMIT")
             else {
                 execute("ROLLBACK")
