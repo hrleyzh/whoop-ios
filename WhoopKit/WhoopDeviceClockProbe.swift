@@ -13,6 +13,8 @@ final class WhoopDeviceClockProbe {
     private var verifyingInitialization = false
     private var recoveryConfirmed = false
     private var awaitingFreshHistory = false
+    /// Seconds the strap's clock is behind the phone's, from the last accepted reading.
+    private(set) var offset: TimeInterval?
 
     var historyRefreshDelay: Duration { awaitingFreshHistory ? .seconds(90) : .seconds(15 * 60) }
 
@@ -66,6 +68,7 @@ final class WhoopDeviceClockProbe {
                     sourceSHA256: SHA256.hash(data: envelope.packet).map({ String(format: "%02x", $0) }).joined())
             {
                 lastAccepted = uptime
+                offset = reference.offsetSeconds
                 store.recordDeviceClockReference(reference)
                 if verifyingInitialization, abs(reference.offsetSeconds) <= 2 {
                     recoveryConfirmed = true

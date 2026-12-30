@@ -35,7 +35,6 @@ struct WhoopWakeTuning: Codable, Equatable {
 
 /// When the strap should buzz, from this night's own sleep. Pure so every rule is tested without a strap.
 struct WhoopWakePolicy: Codable, Equatable {
-    static let up: TimeInterval = 30 * 60
     private static let newNightGap: TimeInterval = 3 * 60 * 60
     private static let longestNight: TimeInterval = 16 * 60 * 60
 
@@ -105,10 +104,10 @@ struct WhoopWakePolicy: Codable, Equatable {
         return slept >= need(tuning) && now >= calendar.startOfDay(for: fire).addingTimeInterval(tuning.floor * 60)
     }
 
-    /// Awake for half an hour after this night's sleep, on current samples.
-    func isUp(now: Date, fire: Date) -> Bool {
+    /// Awake for ten minutes after enough sleep, or half an hour after less, on current samples.
+    func isUp(now: Date, fire: Date, tuning: WhoopWakeTuning) -> Bool {
         guard isTonight(fire), let lastAsleep, let latest else { return false }
-        return slept >= Self.newNightGap && latest - lastAsleep >= Self.up
+        return slept >= Self.newNightGap && latest - lastAsleep >= (slept >= need(tuning) ? 600 : 1800)
             && (0...20 * 60).contains(now.timeIntervalSince1970 - latest)
     }
 
@@ -137,11 +136,18 @@ struct WhoopWakePolicy: Codable, Equatable {
 final class WhoopStrapWake {
     private static let key = "WhoopCollector.wakePolicy"
     private static let cueKey = "WhoopCollector.lastWakeCueAt"
+    private static let armedKey = "WhoopCollector.armedWakeAt"
+    private static let offsetKey = "WhoopCollector.strapClockOffset"
+    /// Sending the next wake replaces the one about to buzz, so leave it alone until it surely has.
+    private static let grace: TimeInterval = 180
     private let send: (WhoopCommand) -> UInt8?
     private let defaults: UserDefaults
     private let clock: () -> Date
     private var policy: WhoopWakePolicy
     private var armed: Date?
+    private var armedOffset: TimeInterval = 0
+    /// Seconds the strap's clock runs behind. It buzzes by its own clock.
+    private var offset: TimeInterval { defaults.double(forKey: Self.offsetKey) }
     private let activity: MorningStatus
 
     init(
@@ -176,23 +182,31 @@ final class WhoopStrapWake {
         let fire = policy.fire(cap: cap, tuning: tuning)
         // Done for today: it buzzed, or he is up. Falling back asleep brings it back at the next history read.
         let today = fire > now ? fire : policy.again(after: fire, now: now, cap: cap)
-        let done = today == nil || policy.isUp(now: now, fire: cap)
+        let done = today == nil || policy.isUp(now: now, fire: cap, tuning: tuning)
         return (done ? alarm.nextDaily(after: cap) : today).map { Wake(fire: $0, exact: false) }
     }
 
     /// The strap clears its one alarm after firing, so a new connection always sends it again.
     func arm(force: Bool = true) {
         let now = clock()
-        guard let fire = next(now)?.fire, force || fire != armed,
-            send(.setAlarm(unix: UInt32(fire.timeIntervalSince1970))) != nil
+        if let last = defaults.object(forKey: Self.armedKey) as? Date,
+            (0..<Self.grace).contains(now.timeIntervalSince(last))
+        {
+            return
+        }
+        guard let fire = next(now)?.fire, force || fire != armed || abs(offset - armedOffset) > 5,
+            send(.setAlarm(unix: UInt32(fire.timeIntervalSince1970 - offset))) != nil
         else { return }
         armed = fire
+        armedOffset = offset
+        defaults.set(fire, forKey: Self.armedKey)
         WhoopRuntimeDiagnostics.shared.recordEvent("strap wake sent for \(fire.formatted(.iso8601))", at: now)
     }
 
-    func persisted(_ summary: WhoopTransportBatchSummary, worn: Bool) {
+    func persisted(_ summary: WhoopTransportBatchSummary, worn: Bool, clockOffset: TimeInterval?) {
+        if let clockOffset, abs(clockOffset) < 24 * 60 * 60 { defaults.set(clockOffset, forKey: Self.offsetKey) }
         activity.ingest(summary, worn: worn, now: clock())
-        for name in summary.clockEnvelopes.compactMap(Self.outcome) {
+        for name in summary.clockEnvelopes.compactMap({ Self.outcome($0, offset: offset) }) {
             WhoopRuntimeDiagnostics.shared.recordEvent(name, at: clock())
         }
         guard !summary.stillnessSamples.isEmpty else { return }
@@ -201,7 +215,7 @@ final class WhoopStrapWake {
     }
 
     /// What the strap says it did. A sent alarm alone proves neither storage nor a buzz.
-    nonisolated static func outcome(_ envelope: WhoopPacketEnvelope) -> String? {
+    nonisolated static func outcome(_ envelope: WhoopPacketEnvelope, offset: TimeInterval = 0) -> String? {
         let bytes = [UInt8](envelope.packet)
         guard envelope.integrityIsValid, bytes.count >= 16 else { return nil }
         if bytes[8] == 36, bytes[10] == 66 {
@@ -210,11 +224,11 @@ final class WhoopStrapWake {
         }
         guard bytes[8] == 48, bytes[10] == 57 else { return nil }
         let seconds = (0..<4).reduce(UInt32(0)) { $0 | UInt32(bytes[12 + $1]) << ($1 * 8) }
-        return "strap wake buzzed at \(Date(timeIntervalSince1970: TimeInterval(seconds)).formatted(.iso8601))"
+        return "strap wake buzzed at \(Date(timeIntervalSince1970: TimeInterval(seconds) + offset).formatted(.iso8601))"
     }
 
     func observe(_ sample: WhoopStillnessSample) {
-        policy.observe(at: sample.timestamp, asleep: sample.sleepState == SleepState.asleep.rawValue)
+        policy.observe(at: sample.timestamp + offset, asleep: sample.sleepState == SleepState.asleep.rawValue)
     }
 
     func historyCompleted() {

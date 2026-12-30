@@ -83,11 +83,14 @@ final class WhoopStrapWakeTests: XCTestCase {
     func testBeingUpNeedsHalfAnHourOnCurrentSamples() {
         var policy = night(from: 2, to: 9)
         awake(&policy, from: 9, minutes: 20)
-        XCTAssertFalse(policy.isUp(now: at(9.34), fire: at(11)))
+        XCTAssertFalse(policy.isUp(now: at(9.34), fire: at(11), tuning: tuning))
         awake(&policy, from: 9, minutes: 31)
-        XCTAssertTrue(policy.isUp(now: at(9.52), fire: at(11)))
-        XCTAssertFalse(policy.isUp(now: at(10), fire: at(11)))
-        XCTAssertFalse(policy.isUp(now: at(9.52), fire: at(35)))
+        XCTAssertTrue(policy.isUp(now: at(9.52), fire: at(11), tuning: tuning))
+        XCTAssertFalse(policy.isUp(now: at(10), fire: at(11), tuning: tuning))
+        XCTAssertFalse(policy.isUp(now: at(9.52), fire: at(35), tuning: tuning))
+        var rested = night(from: 1, to: 9)
+        awake(&rested, from: 9, minutes: 11)
+        XCTAssertTrue(rested.isUp(now: at(9.19), fire: at(11), tuning: tuning))
     }
 
     func testTuningRejectsAnythingItDoesNotKnow() {
@@ -124,7 +127,7 @@ final class WhoopStrapWakeTests: XCTestCase {
             wake.observe(.init(timestamp: time, receivedAt: time, acceleration: 0, sleepState: 2))
         }
         wake.arm()
-        now = exact.addingTimeInterval(1)
+        now = exact.addingTimeInterval(181)
         wake.arm()
         XCTAssertEqual(
             sent,
@@ -137,6 +140,39 @@ final class WhoopStrapWakeTests: XCTestCase {
         WhoopAlarmStore.applyLaunchArguments(["Whoop", "--strap-dates", "off"], to: defaults)
         XCTAssertEqual(WhoopAlarmStore.load(from: defaults).dates, [])
         XCTAssertNil(WhoopAlarm.dates(fromLaunchArguments: ["Whoop", "--strap-dates", "1800000000,x"]))
+    }
+
+    @MainActor
+    func testASlowStrapClockGetsItsOwnTimeAndIsNotOverwritten() throws {
+        let suite = "strap-clock-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        WhoopAlarmStore.save(WhoopAlarm(isEnabled: true, hour: 11, minute: 0), to: defaults)
+        var now = at(9)
+        var sent: [WhoopCommand] = []
+        func strap() -> WhoopStrapWake {
+            WhoopStrapWake(
+                send: {
+                    sent.append($0)
+                    return 1
+                }, defaults: defaults, clock: { now })
+        }
+        let wake = strap()
+        wake.arm()
+        wake.persisted(.init(envelopes: []), worn: true, clockOffset: 76)
+        wake.historyCompleted()
+        let today = UInt32(at(11).timeIntervalSince1970)
+        XCTAssertEqual(sent, [.setAlarm(unix: today), .setAlarm(unix: today - 76)])
+        // A read, a reconnect and a relaunch right after the wake must not replace it.
+        sent = []
+        now = at(11).addingTimeInterval(40)
+        wake.historyCompleted()
+        wake.arm()
+        strap().arm()
+        XCTAssertTrue(sent.isEmpty)
+        now = at(11).addingTimeInterval(200)
+        wake.arm()
+        XCTAssertEqual(sent, [.setAlarm(unix: UInt32(at(35).timeIntervalSince1970) - 76)])
     }
 
     private static func envelope(_ bytes: [UInt8]) -> WhoopPacketEnvelope {
@@ -212,10 +248,10 @@ final class WhoopStrapWakeTests: XCTestCase {
         wake.historyCompleted()
         wake.historyCompleted()
         XCTAssertEqual(sent.dropFirst(), [.wakeCue])
-        // Up for half an hour: nothing more today.
+        // Up ten minutes later: nothing more today.
         sent = []
-        feed(from: 1.5 + 29_125.0 / 3600, seconds: 1_800, state: 3)
-        now = now.addingTimeInterval(1_800)
+        feed(from: 1.5 + 29_125.0 / 3600, seconds: 610, state: 3)
+        now = now.addingTimeInterval(610)
         wake.historyCompleted()
         XCTAssertEqual(sent, [.setAlarm(unix: UInt32(at(35.5).timeIntervalSince1970))])
     }
