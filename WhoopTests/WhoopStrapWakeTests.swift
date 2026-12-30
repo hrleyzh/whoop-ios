@@ -93,6 +93,27 @@ final class WhoopStrapWakeTests: XCTestCase {
         XCTAssertTrue(rested.isUp(now: at(9.19), fire: at(11), tuning: tuning))
     }
 
+    func testAShortSecondSleepStillCountsAsUpLateInTheMorning() {
+        var policy = night(from: 0.75, to: 3.5)
+        awake(&policy, from: 3.5, minutes: 214)
+        sleep(&policy, from: 7.1, to: 8.4)
+        awake(&policy, from: 8.4, minutes: 31)
+        XCTAssertTrue(policy.isUp(now: at(8.93), fire: at(11.5), tuning: tuning))
+        var nap = night(from: -2, to: -1.8)
+        awake(&nap, from: -1.8, minutes: 31)
+        XCTAssertFalse(nap.isUp(now: at(-1.27), fire: at(11.5), tuning: tuning))
+    }
+
+    func testTheFirmBuzzWaitsWhileHeIsAlreadyAwake() {
+        var policy = night(from: 1.5, to: 10)
+        let before = policy.fire(cap: at(11.5), tuning: tuning)
+        awake(&policy, from: 10, minutes: 3)
+        let after = policy.fire(cap: at(11.5), tuning: tuning)
+        XCTAssertTrue(after >= at(10).addingTimeInterval(11 * 60))
+        XCTAssertTrue(after > before)
+        XCTAssertTrue(after <= at(10.35))
+    }
+
     func testTuningRejectsAnythingItDoesNotKnow() {
         XCTAssertEqual(WhoopWakeTuning().applying("need=7,wait=90")?.need, 7)
         XCTAssertEqual(WhoopWakeTuning().applying("need=7,wait=90")?.wait, 90)
@@ -173,6 +194,35 @@ final class WhoopStrapWakeTests: XCTestCase {
         now = at(11).addingTimeInterval(200)
         wake.arm()
         XCTAssertEqual(sent, [.setAlarm(unix: UInt32(at(35).timeIntervalSince1970) - 76)])
+    }
+
+    @MainActor
+    func testNoCueOnceTheFirmBuzzHasGone() throws {
+        let suite = "strap-cue-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        WhoopAlarmStore.save(WhoopAlarm(isEnabled: true, hour: 11, minute: 30), to: defaults)
+        var now = at(1.5)
+        var sent: [WhoopCommand] = []
+        let wake = WhoopStrapWake(
+            send: {
+                sent.append($0)
+                return 1
+            }, defaults: defaults, clock: { now })
+        func feed(until end: Date, state: Int) {
+            while now < end {
+                now += 1
+                let time = now.timeIntervalSince1970
+                wake.observe(.init(timestamp: time, receivedAt: time, acceleration: 0, sleepState: state))
+            }
+            wake.historyCompleted()
+        }
+        feed(until: at(9.9), state: 2)
+        guard case .setAlarm(let unix)? = sent.last else { return XCTFail("no wake armed") }
+        let fire = Date(timeIntervalSince1970: Double(unix))
+        feed(until: fire.addingTimeInterval(20), state: 2)
+        feed(until: fire.addingTimeInterval(200), state: 0)
+        XCTAssertFalse(sent.contains(.wakeCue))
     }
 
     private static func envelope(_ bytes: [UInt8]) -> WhoopPacketEnvelope {

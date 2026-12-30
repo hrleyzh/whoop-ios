@@ -84,9 +84,12 @@ struct WhoopWakePolicy: Codable, Equatable {
         // Once he has had enough, more sleep no longer moves it.
         let extra = max(0, slept - need(tuning))
         let rested = Date(timeIntervalSince1970: lastAsleep + left - extra + tuning.wait * 60)
+        // Already awake after enough sleep: give him until he counts as up before buzzing firmly.
+        let settled = awakeSince.map { slept >= need(tuning) ? $0 + 11 * 60 : 0 } ?? 0
         let floor = calendar.startOfDay(for: cap).addingTimeInterval(tuning.floor * 60)
         let step: TimeInterval = 300
-        let rounded = Date(timeIntervalSince1970: (rested.timeIntervalSince1970 / step).rounded(.up) * step)
+        let rounded = Date(
+            timeIntervalSince1970: (max(rested.timeIntervalSince1970, settled) / step).rounded(.up) * step)
         return min(cap, max(rounded, floor))
     }
 
@@ -104,10 +107,12 @@ struct WhoopWakePolicy: Codable, Equatable {
         return slept >= need(tuning) && now >= calendar.startOfDay(for: fire).addingTimeInterval(tuning.floor * 60)
     }
 
-    /// Awake for ten minutes after enough sleep, or half an hour after less, on current samples.
+    /// Awake for ten minutes after enough sleep, or half an hour after less, on current samples. A short sleep only
+    /// counts late in the morning, so a nap the evening before can't call the night off.
     func isUp(now: Date, fire: Date, tuning: WhoopWakeTuning) -> Bool {
         guard isTonight(fire), let lastAsleep, let latest else { return false }
-        return slept >= Self.newNightGap && latest - lastAsleep >= (slept >= need(tuning) ? 600 : 1800)
+        return (slept >= Self.newNightGap || fire.timeIntervalSince(now) <= 4 * 60 * 60)
+            && latest - lastAsleep >= (slept >= need(tuning) ? 600 : 1800)
             && (0...20 * 60).contains(now.timeIntervalSince1970 - latest)
     }
 
@@ -137,6 +142,7 @@ final class WhoopStrapWake {
     private static let key = "WhoopCollector.wakePolicy"
     private static let cueKey = "WhoopCollector.lastWakeCueAt"
     private static let armedKey = "WhoopCollector.armedWakeAt"
+    private static let firedKey = "WhoopCollector.lastFirmWakeAt"
     private static let offsetKey = "WhoopCollector.strapClockOffset"
     /// Sending the next wake replaces the one about to buzz, so leave it alone until it surely has.
     private static let grace: TimeInterval = 180
@@ -189,10 +195,9 @@ final class WhoopStrapWake {
     /// The strap clears its one alarm after firing, so a new connection always sends it again.
     func arm(force: Bool = true) {
         let now = clock()
-        if let last = defaults.object(forKey: Self.armedKey) as? Date,
-            (0..<Self.grace).contains(now.timeIntervalSince(last))
-        {
-            return
+        if let last = defaults.object(forKey: Self.armedKey) as? Date, last <= now {
+            defaults.set(last, forKey: Self.firedKey)
+            if now.timeIntervalSince(last) < Self.grace { return }
         }
         guard let fire = next(now)?.fire, force || fire != armed || abs(offset - armedOffset) > 5,
             send(.setAlarm(unix: UInt32(fire.timeIntervalSince1970 - offset))) != nil
@@ -236,7 +241,10 @@ final class WhoopStrapWake {
         guard let wake = next(now) else { return }
         arm(force: false)
         guard policy.isStirring(now: now, fire: wake.fire, exact: wake.exact, tuning: tuning),
-            (defaults.object(forKey: Self.cueKey) as? Date).map({ now.timeIntervalSince($0) > 6 * 60 * 60 }) ?? true,
+            // One cue a morning, and none once the firm buzz has gone.
+            [Self.cueKey, Self.firedKey].allSatisfy({ key in
+                (defaults.object(forKey: key) as? Date).map { now.timeIntervalSince($0) > 6 * 60 * 60 } ?? true
+            }),
             send(.wakeCue) != nil
         else { return }
         defaults.set(now, forKey: Self.cueKey)
