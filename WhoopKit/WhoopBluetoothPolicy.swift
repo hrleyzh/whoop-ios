@@ -61,6 +61,7 @@ enum WhoopCommand: Equatable {
     case setAlarm(unix: UInt32)
     case disableAlarm
     case stillnessNudge
+    case wakeCue
 
     var opcode: UInt8 {
         switch self {
@@ -75,7 +76,7 @@ enum WhoopCommand: Equatable {
         case .realtimeHeartRate: 0x03
         case .setAlarm: 66
         case .disableAlarm: 69
-        case .stillnessNudge: 19
+        case .stillnessNudge, .wakeCue: 19
         }
     }
 
@@ -105,6 +106,9 @@ enum WhoopCommand: Equatable {
             // control and zero overall repeats. Three short clicks separated
             // by 100 ms waits finish on the strap without phone timers.
             [1, 1, 0x8A, 1, 0x8A, 1, 0, 0, 0, 0, 0, 0]
+        case .wakeCue:
+            // The wake alarm's own waveform, played three times.
+            [1] + Self.alarmWaveform + [0, 0, 2]
         }
     }
 
