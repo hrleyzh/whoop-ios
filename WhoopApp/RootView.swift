@@ -76,7 +76,11 @@ struct RootView: View {
                 history.reload()
             }
         }
-        .onAppear { history.onReload = { syncWeb() } }
+        .onAppear {
+            history.onReload = { syncWeb() }
+            whoopCollector.onAlarmReportChange = { syncWeb() }
+            WebSync.shared.onAlarmRequest = { whoopCollector.applyOutsideAlarm($0) }
+        }
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active else {
                 WhoopStore.shared.flushStorageTelemetry()
@@ -186,15 +190,59 @@ struct RootView: View {
         let projection = DashboardCardProjection(
             snapshot: history.snapshot.overlaying(provisionalDay), published: publishedDay, referenceDate: now
         ).withStrainFloor(log.strainFloor(on: today), on: today)
+        func ms(_ date: Date?) -> Double? { date.map { ($0.timeIntervalSince1970 * 1000).rounded() } }
         WebSync.shared.push(
             days: projection.days,
+            sleeps: webSleeps(now: now),
             status: WebSync.Status(
                 heartRate: isConnected ? whoopCollector.heartRate : nil,
                 heartRateAt: isConnected && whoopCollector.heartRate != nil
                     ? now.timeIntervalSince1970 * 1000 : nil,
                 battery: batteryLevel, powerPackBattery: powerPackBatteryLevel,
-                connected: isConnected),
+                connected: isConnected,
+                asleep: whoopCollector.sleepCheckedAt == nil ? nil : whoopCollector.isSleeping,
+                asleepSince: whoopCollector.isSleeping ? ms(whoopCollector.asleepSince) : nil,
+                sleepCheckedAt: ms(whoopCollector.sleepCheckedAt),
+                sleepDataThrough: ms(whoopCollector.sleepDataThrough),
+                alarm: whoopCollector.alarmReport),
             now: now)
+    }
+
+    /// The last week of strap-detected sleeps (one per day, corrected in place
+    /// as the night is rescored) plus sleeps and naps logged by hand.
+    private func webSleeps(now: Date) -> [WebSync.Sleep] {
+        let weekAgo = now.addingTimeInterval(-7 * 24 * 60 * 60)
+        let formatter = ISO8601DateFormatter()
+        func date(_ text: String?) -> Date? {
+            guard let text else { return nil }
+            if let parsed = formatter.date(from: text) { return parsed }
+            let fractional = ISO8601DateFormatter()
+            fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            return fractional.date(from: text)
+        }
+        func ms(_ date: Date) -> Double { (date.timeIntervalSince1970 * 1000).rounded() }
+        var byDay: [String: DailyHealthRecord] = [:]
+        for record in history.snapshot.healthRecords where record.source != "whoop_account_export" {
+            byDay[record.dateKey] = record
+        }
+        if let provisional = provisionalDay?.health { byDay[provisional.dateKey] = provisional }
+        var sleeps: [WebSync.Sleep] = byDay.values.compactMap { record in
+            guard let start = date(record.sleepStartAt), let end = date(record.sleepEndAt),
+                end > start, end >= weekAgo
+            else { return nil }
+            return WebSync.Sleep(
+                entryId: "whoop-sleep-\(record.dateKey)", kind: "sleep", title: "Sleep",
+                start: ms(start), end: ms(end), sleepScore: record.sleepScore)
+        }
+        for entry in log.entries where entry.kind.isSleep && entry.imported != true {
+            guard let end = entry.end, end > entry.start, end >= weekAgo else { continue }
+            let nap = entry.kind == .nap
+            sleeps.append(
+                WebSync.Sleep(
+                    entryId: entry.id.uuidString, kind: nap ? "nap" : "sleep", title: nap ? "Nap" : "Sleep",
+                    start: ms(entry.start), end: ms(end), sleepScore: entry.sleepScore))
+        }
+        return sleeps.sorted { $0.start < $1.start }
     }
 
 }

@@ -16,6 +16,19 @@ final class WhoopCollector: NSObject {
     /// Latest strap heart rate, for live activities.
     private(set) var heartRate: Int?
     private(set) var alarm = WhoopAlarmStore.load()
+    @ObservationIgnored private var outsideAlarm = WhoopAlarmBookkeeping.loadRequest()
+    @ObservationIgnored private var strapAlarm = WhoopAlarmBookkeeping.loadStrap()
+    @ObservationIgnored private var lastAlarmError: (message: String, at: Date)?
+    /// Called when anything in `alarmReport` changes, so it can be uploaded promptly.
+    @ObservationIgnored var onAlarmReportChange: (() -> Void)?
+    /// Writes with response to the command characteristic, oldest first.
+    /// CoreBluetooth confirms them in the same order.
+    @ObservationIgnored private var pendingWrites: [PendingWrite] = []
+    /// When the latest sleep analysis finished, and the newest sample it saw.
+    @ObservationIgnored private(set) var sleepCheckedAt: Date?
+    @ObservationIgnored private(set) var sleepDataThrough: Date?
+    @ObservationIgnored private(set) var asleepSince: Date? =
+        UserDefaults.standard.object(forKey: "WhoopCollector.asleepSince") as? Date
     /// Firmware Revision String (Device Information 2A26), kept across launches.
     private(set) var firmwareVersion = UserDefaults.standard.string(forKey: "WhoopCollector.firmwareVersion")
     /// The main strap; other WHOOPs are only ever checked read-only.
@@ -187,6 +200,9 @@ final class WhoopCollector: NSObject {
             Task { @MainActor in
                 guard let self else { return }
                 self.provisionalSleep.apply(snapshot)
+                self.sleepCheckedAt = Date()
+                self.sleepDataThrough = snapshot.sampleAt
+                self.updateAsleepSince(sleeping: snapshot.isSleeping, sampleAt: snapshot.sampleAt)
                 if self.isSleeping != snapshot.isSleeping {
                     self.isSleeping = snapshot.isSleeping
                     UserDefaults.standard.set(snapshot.isSleeping, forKey: WhoopCollectorKeys.cachedSleepingKey)
@@ -207,6 +223,31 @@ final class WhoopCollector: NSObject {
             // diagnostic always describes the state the dashboard just used.
             store.writeSleepDiagnostics(now: now)
         }
+    }
+
+    /// Start of the current sleep: the night in progress when known, else the
+    /// first sample at which the app saw the wearer asleep.
+    private func updateAsleepSince(sleeping: Bool, sampleAt: Date?) {
+        let now = Date()
+        var since: Date?
+        if sleeping {
+            let nightStart = provisionalSleep.day?.health.sleepStartAt.flatMap(Self.parseISO)
+            if let nightStart, nightStart <= now, now.timeIntervalSince(nightStart) < 18 * 60 * 60 {
+                since = nightStart
+            } else {
+                since = asleepSince ?? sampleAt ?? now
+            }
+        }
+        guard since != asleepSince else { return }
+        asleepSince = since
+        UserDefaults.standard.set(since, forKey: "WhoopCollector.asleepSince")
+    }
+
+    private static func parseISO(_ text: String) -> Date? {
+        let formatter = ISO8601DateFormatter()
+        if let date = formatter.date(from: text) { return date }
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter.date(from: text)
     }
 
     private func cacheHeartRate(_ bpm: Int, receivedAt: Date = .now) {
@@ -344,6 +385,7 @@ final class WhoopCollector: NSObject {
         lastHistoricalAcknowledgementAt = nil
         historicalWatchdogTask?.cancel()
         historicalWatchdogTask = nil
+        syncAlarmIfNeeded()
         refreshSleepSnapshot(force: true, allowAutomaticFinalization: true)
         scheduleHistoricalSync(after: deviceClock.historyRefreshDelay)
         NotificationCenter.default.post(name: .whoopHistoryOffloadCompleted, object: nil)
@@ -431,7 +473,7 @@ final class WhoopCollector: NSObject {
         canAttemptHandshake = false
         handshakePhase = .writingClientHello
         record("Writing 16-byte CLIENT_HELLO with response to \(commandCharacteristic.uuid.uuidString)")
-        peripheral.writeValue(clientHello, for: commandCharacteristic, type: .withResponse)
+        writeCommand(clientHello, as: .hello, to: peripheral, characteristic: commandCharacteristic)
 
         handshakeTask?.cancel()
         handshakeTask = Task { @MainActor [weak self] in
@@ -454,6 +496,7 @@ final class WhoopCollector: NSObject {
     }
 
     private func resetConnectionSession() {
+        pendingWrites.removeAll()
         nudges.resetConnection()
         historicalRecovery.resetStalls()
         motionCapture.disconnected()
@@ -492,8 +535,9 @@ final class WhoopCollector: NSObject {
     private func sendCommand(_ command: WhoopCommand) -> UInt8? {
         guard isConnected, let peripheral, let commandCharacteristic else { return nil }
         commandSequence &+= 1
-        peripheral.writeValue(
-            Data(command.frame(sequence: commandSequence)), for: commandCharacteristic, type: .withResponse)
+        writeCommand(
+            Data(command.frame(sequence: commandSequence)), as: .other, to: peripheral,
+            characteristic: commandCharacteristic)
         return commandSequence
     }
 
@@ -539,9 +583,12 @@ final class WhoopCollector: NSObject {
     }
 
     func updateAlarm(_ alarm: WhoopAlarm) {
+        var alarm = alarm
+        alarm.updatedAt = Date()
         self.alarm = alarm
         WhoopAlarmStore.save(alarm)
         syncAlarm()
+        onAlarmReportChange?()
     }
 
     func testAlarm() {
@@ -551,20 +598,99 @@ final class WhoopCollector: NSObject {
     /// Re-arms tomorrow's alarm (the strap clears it after firing) or clears
     /// any stale strap alarm while ours is off. Applied again on next connect.
     private func syncAlarm() {
-        let command = alarm.command(after: .now)
-        send(command, label: command == .disableAlarm ? "DISABLE_ALARM" : "SET_ALARM_TIME")
+        let plan = alarmPlan()
+        send(
+            plan.command, label: plan.at == nil ? "DISABLE_ALARM" : "SET_ALARM_TIME (\(plan.source?.rawValue ?? "none"))",
+            as: .alarm(plan))
     }
 
-    private func send(_ command: WhoopCommand, label: String) {
+    private func alarmPlan(now: Date = .now) -> WhoopAlarmPlan {
+        WhoopAlarmPlanner.plan(phone: alarm, request: outsideAlarm?.0, strap: strapAlarm, now: now)
+    }
+
+    /// Resends only when the strap's acknowledged alarm no longer matches the
+    /// plan: a new request, a passed outside alarm or a daily alarm that rang.
+    private func syncAlarmIfNeeded() {
+        guard let strapAlarm, strapAlarm.sameValue(as: alarmPlan()) else {
+            syncAlarm()
+            return
+        }
+    }
+
+    /// Stores a request from outside (Kap). A new id is applied right away.
+    func applyOutsideAlarm(_ request: WhoopOutsideAlarmRequest?) {
+        guard let request, request.id != outsideAlarm?.0.id else { return }
+        outsideAlarm = (request, Date())
+        WhoopAlarmBookkeeping.saveRequest(request, seenAt: Date())
+        record("Outside alarm request \(request.id): \(request.at.map { "\($0)" } ?? "none")")
+        syncAlarm()
+        onAlarmReportChange?()
+    }
+
+    private func alarmWriteFinished(_ plan: WhoopAlarmPlan, error: Error?) {
+        let now = Date()
+        if let error {
+            lastAlarmError = (error.localizedDescription, now)
+            record("Strap refused alarm write: \(error.localizedDescription)")
+        } else if var current = strapAlarm, current.sameValue(as: plan) {
+            current.checkedAt = now
+            strapAlarm = current
+        } else {
+            strapAlarm = WhoopStrapAlarm(
+                at: plan.at, source: plan.source, requestID: plan.requestID, since: now, checkedAt: now)
+            lastAlarmError = nil
+        }
+        WhoopAlarmBookkeeping.saveStrap(strapAlarm)
+        onAlarmReportChange?()
+    }
+
+    /// Everything Kap needs to judge whether the strap really holds an alarm.
+    var alarmReport: WhoopAlarmReport {
+        let now = Date()
+        func ms(_ date: Date?) -> Double? { date.map { ($0.timeIntervalSince1970 * 1000).rounded() } }
+        return WhoopAlarmReport(
+            phone: .init(
+                enabled: alarm.isEnabled, hour: alarm.hour, minute: alarm.minute, updatedAt: ms(alarm.updatedAt)),
+            request: outsideAlarm.map { request, seenAt in
+                .init(
+                    id: request.id, at: ms(request.at), requestedAt: ms(request.requestedAt) ?? 0,
+                    seenAt: ms(seenAt) ?? 0,
+                    state: WhoopAlarmPlanner.state(phone: alarm, request: request, strap: strapAlarm, now: now)
+                        .rawValue)
+            },
+            strap: strapAlarm.map {
+                .init(
+                    at: ms($0.at), source: $0.source?.rawValue, requestId: $0.requestID,
+                    since: ms($0.since) ?? 0, checkedAt: ms($0.checkedAt) ?? 0)
+            },
+            lastError: lastAlarmError?.message, lastErrorAt: ms(lastAlarmError?.at))
+    }
+
+    @discardableResult
+    private func send(_ command: WhoopCommand, label: String, as kind: PendingWrite = .other) -> Bool {
         guard let peripheral,
             peripheral.state == .connected,
             handshakePhase.isAcknowledged,
             let commandCharacteristic
-        else { return }
+        else { return false }
         commandSequence &+= 1
         let frame = command.frame(sequence: commandSequence)
         record("Sending \(label), seq \(commandSequence): \(frame.map { String(format: "%02X", $0) }.joined(separator: " "))")
-        peripheral.writeValue(Data(frame), for: commandCharacteristic, type: .withResponse)
+        writeCommand(Data(frame), as: kind, to: peripheral, characteristic: commandCharacteristic)
+        return true
+    }
+
+    enum PendingWrite {
+        case hello
+        case other
+        case alarm(WhoopAlarmPlan)
+    }
+
+    private func writeCommand(
+        _ data: Data, as kind: PendingWrite, to peripheral: CBPeripheral, characteristic: CBCharacteristic
+    ) {
+        pendingWrites.append(kind)
+        peripheral.writeValue(data, for: characteristic, type: .withResponse)
     }
 
     private func scheduleHistoricalSync(after delay: Duration = .seconds(15 * 60)) {
@@ -626,7 +752,7 @@ final class WhoopCollector: NSObject {
                 let frame = WhoopCommand.requestHistory.frame(sequence: self.commandSequence)
                 self.record(
                     "Starting persisted WHOOP historical offload \(sessionID.prefix(8)), seq \(self.commandSequence)")
-                peripheral.writeValue(Data(frame), for: commandCharacteristic, type: .withResponse)
+                self.writeCommand(Data(frame), as: .other, to: peripheral, characteristic: commandCharacteristic)
             }
         }
     }
@@ -930,7 +1056,14 @@ extension WhoopCollector: @preconcurrency CBPeripheralDelegate {
 
     func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
         guard connectionSession.accepts(peripheralID: peripheral.identifier) else { return }
-        guard characteristic.uuid == commandUUID, helloOutstanding else { return }
+        guard characteristic.uuid == commandUUID else { return }
+        let finished = pendingWrites.isEmpty ? nil : pendingWrites.removeFirst()
+        if case .alarm(let plan) = finished {
+            alarmWriteFinished(plan, error: error)
+            return
+        }
+        if case .other = finished { return }
+        guard helloOutstanding else { return }
         helloOutstanding = false
         helloAttemptID = nil
         handshakeTask?.cancel()

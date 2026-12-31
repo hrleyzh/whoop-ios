@@ -37,6 +37,48 @@ export const webStatus = v.object({
   battery: optionalNumber,
   powerPackBattery: optionalNumber,
   connected: v.optional(v.boolean()),
+  // Sleep right now, as judged by the phone. Times are Unix milliseconds.
+  asleep: v.optional(v.boolean()),
+  asleepSince: optionalNumber,
+  sleepCheckedAt: optionalNumber,
+  sleepDataThrough: optionalNumber,
+  // What the strap acknowledged holding; see README "Kap: sleep and alarm".
+  alarm: v.optional(
+    v.object({
+      phone: v.object({
+        enabled: v.boolean(),
+        hour: v.number(),
+        minute: v.number(),
+        updatedAt: optionalNumber,
+      }),
+      request: v.optional(
+        v.object({
+          id: v.string(),
+          at: optionalNumber,
+          requestedAt: v.number(),
+          seenAt: v.number(),
+          state: v.string(),
+        }),
+      ),
+      strap: v.optional(
+        v.object({
+          at: optionalNumber,
+          source: v.optional(v.string()),
+          requestId: v.optional(v.string()),
+          since: v.number(),
+          checkedAt: v.number(),
+        }),
+      ),
+      lastError: v.optional(v.string()),
+      lastErrorAt: optionalNumber,
+    }),
+  ),
+});
+
+export const alarmRequest = v.object({
+  requestId: v.string(),
+  at: optionalNumber,
+  requestedAt: v.number(),
 });
 
 const maximumDays = 800;
@@ -49,7 +91,11 @@ export const ingest = internalMutation({
     removedActivityIds: v.optional(v.array(v.string())),
     status: v.optional(webStatus),
   },
-  returns: v.object({ days: v.number(), activities: v.number() }),
+  returns: v.object({
+    days: v.number(),
+    activities: v.number(),
+    alarmRequest: v.union(alarmRequest, v.null()),
+  }),
   handler: async (ctx, args) => {
     if (args.days.length > maximumDays || args.activities.length > maximumActivities) {
       throw new Error("web sync batch too large");
@@ -85,7 +131,14 @@ export const ingest = internalMutation({
       if (existing) await ctx.db.replace(existing._id, row);
       else await ctx.db.insert("webStatus", row);
     }
-    return { days: args.days.length, activities: args.activities.length };
+    const request = await ctx.db.query("webAlarmRequest").first();
+    return {
+      days: args.days.length,
+      activities: args.activities.length,
+      alarmRequest: request
+        ? { requestId: request.requestId, at: request.at, requestedAt: request.requestedAt }
+        : null,
+    };
   },
 });
 
@@ -108,6 +161,47 @@ export const dashboard = internalQuery({
       days: days.map(strip),
       activities: activities.map(strip),
       status: status ? strip(status) : null,
+    };
+  },
+});
+
+// Kap's alarm: one current request. The phone picks it up from its next sync
+// reply and reports back in status.alarm what the strap acknowledged.
+const maximumAlarmLeadMs = 8 * 24 * 60 * 60 * 1000;
+
+export const requestAlarm = internalMutation({
+  args: { at: v.union(v.number(), v.null()) },
+  handler: async (ctx, { at }) => {
+    const now = Date.now();
+    if (at !== null && (!Number.isFinite(at) || at <= now + 60_000 || at > now + maximumAlarmLeadMs)) {
+      return { error: "at must be between one minute and eight days from now" as const };
+    }
+    const row = { requestId: crypto.randomUUID(), requestedAt: now, ...(at === null ? {} : { at: Math.round(at) }) };
+    const existing = await ctx.db.query("webAlarmRequest").first();
+    if (existing) await ctx.db.replace(existing._id, row);
+    else await ctx.db.insert("webAlarmRequest", row);
+    return { request: row };
+  },
+});
+
+export const alarmView = internalQuery({
+  args: {},
+  handler: async (ctx) => {
+    const request = await ctx.db.query("webAlarmRequest").first();
+    const status = await ctx.db.query("webStatus").first();
+    const report = status?.alarm;
+    const delivered = !!request && report?.request?.id === request.requestId;
+    const state = !request ? "none" : delivered ? report!.request!.state : "notDelivered";
+    return {
+      request: request ? { requestId: request.requestId, at: request.at ?? null, requestedAt: request.requestedAt } : null,
+      state,
+      onStrap: state === "applied",
+      strap: report?.strap ?? null,
+      phone: report?.phone ?? null,
+      lastError: report?.lastError ?? null,
+      lastErrorAt: report?.lastErrorAt ?? null,
+      phoneSyncedAt: status?.syncedAt ?? null,
+      connected: status?.connected ?? null,
     };
   },
 });

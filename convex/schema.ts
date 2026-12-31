@@ -1,7 +1,7 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 
-import { webActivity, webDay, webStatus } from "./web";
+import { alarmRequest, webActivity, webDay, webStatus } from "./web";
 
 export default defineSchema({
   replicaArchives: defineTable({
@@ -42,6 +42,7 @@ export default defineSchema({
     .index("by_entry_id", ["entryId"])
     .index("by_start", ["start"]),
   webStatus: defineTable({ ...webStatus.fields, syncedAt: v.number() }),
+  webAlarmRequest: defineTable(alarmRequest.fields),
   webLoginAttempts: defineTable({ key: v.string(), day: v.string(), count: v.number() })
     .index("by_key_day", ["key", "day"])
     .index("by_day", ["day"]),

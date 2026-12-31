@@ -3,6 +3,8 @@ import { httpRouter } from "convex/server";
 import { httpAction } from "./_generated/server";
 import { internal } from "./_generated/api";
 import {
+  alarmReadAuthorizationEnvironments,
+  alarmWriteAuthorizationEnvironments,
   phoneWriteAuthorizationEnvironments,
   replicaReadAuthorizationEnvironments,
   webReadAuthorizationEnvironments,
@@ -281,6 +283,39 @@ http.route({
       return json({ error: "unauthorized" }, 401);
     }
     return json(await ctx.runQuery(internal.web.dashboard, {}));
+  }),
+});
+
+http.route({
+  path: "/v1/alarm",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    if (!(await authorizedFor(request, alarmWriteAuthorizationEnvironments))) {
+      return json({ error: "unauthorized" }, 401);
+    }
+    let body: { at?: unknown };
+    try {
+      body = (await request.json()) as { at?: unknown };
+    } catch {
+      return json({ error: "body must be JSON" }, 400);
+    }
+    if (!("at" in body) || (body.at !== null && typeof body.at !== "number")) {
+      return json({ error: 'send {"at": <unix milliseconds>} or {"at": null}' }, 400);
+    }
+    const result = await ctx.runMutation(internal.web.requestAlarm, { at: body.at as number | null });
+    if ("error" in result) return json({ error: result.error }, 400);
+    return json({ request: { ...result.request, at: result.request.at ?? null }, state: "notDelivered", onStrap: false });
+  }),
+});
+
+http.route({
+  path: "/v1/alarm",
+  method: "GET",
+  handler: httpAction(async (ctx, request) => {
+    if (!(await authorizedFor(request, alarmReadAuthorizationEnvironments))) {
+      return json({ error: "unauthorized" }, 401);
+    }
+    return json(await ctx.runQuery(internal.web.alarmView, {}));
   }),
 });
 
